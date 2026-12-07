@@ -1,0 +1,48 @@
+# Flutter/Dart standard artifacts
+/build/
+**/build/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+.coverage-reports/
+/app.*.symbols
+/app.*.map.json
+
+# iOS/macOS build artifacts
+**/ephemeral/
+**/ios/Flutter/.last_build_id
+**/ios/.stagefiles.xml
+**/ios/Pods/
+**/macos/Pods/
+**/ios/Flutter/Flutter.podspec
+**/ios/Flutter/engine/
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/flutter_export_environment.sh
+**/macos/Flutter/ephemeral/
+
+# Windows build artifacts
+**/windows/flutter/ephemeral/
+slader.dll
+
+# IDE / editor
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+.atom/
+.history/
+.swiftpm/
+
+# OS
+.DS_Store
+
+# Private presentation files
+*.pptx
+*.pptm
+*.ppsx
+*.ppm
+# Temporary PPTX inspection scratch directory
+tmp_pptx_inspect/

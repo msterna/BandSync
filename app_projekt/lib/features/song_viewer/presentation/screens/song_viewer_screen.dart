@@ -1,0 +1,199 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+
+import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
+import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
+import 'package:app_projekt/features/song_viewer/presentation/providers/font_size_provider.dart';
+import 'package:app_projekt/features/song_viewer/presentation/widgets/drummer_view.dart';
+import 'package:app_projekt/features/song_viewer/presentation/widgets/instrumentalist_view.dart';
+import 'package:app_projekt/features/song_viewer/presentation/widgets/vocalist_slides_view.dart';
+
+/// Song viewer routed by the active musician profile role:
+/// - Wokalista: single-slide presentation with six touch zones;
+/// - Perkusista (perkusja / drummer): Metronome / Lyrics / Notes cards;
+/// - Any other role or instrument (Instrumentalista, Gitara, Gitara basowa,
+///   Pianino, Klawisz, Skrzypce, …): always the InstrumentalistView with
+///   Chords / Lyrics / Notes cards — never a raw-text fallback.
+///
+/// The Vocalist role gets a fully minimal screen: no app bar at all — only a
+/// discreet semi-transparent font-size icon centered at the top of the
+/// slide view (navigation happens through the bottom touch zone).
+///
+/// The app bars of the other roles expose a font-size button (icon only)
+/// that opens a menu with the five modes and applies them instantly to
+/// every layout; the choice is persisted and shared with the settings
+/// screen.
+class SongViewerScreen extends ConsumerStatefulWidget {
+  final String songId;
+
+  const SongViewerScreen({super.key, required this.songId});
+
+  @override
+  ConsumerState<SongViewerScreen> createState() => _SongViewerScreenState();
+}
+
+class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
+  bool _wakelockEnabled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || _wakelockEnabled) return;
+      _wakelockEnabled = true;
+      await WakelockPlus.enable();
+    });
+  }
+
+  @override
+  void dispose() {
+    if (_wakelockEnabled) {
+      WakelockPlus.disable();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final songAsync = ref.watch(songByIdProvider(widget.songId));
+    final chordSetsAsync = ref.watch(chordSetsBySongIdProvider(widget.songId));
+    final profileAsync = ref.watch(activeMusicianProfileProvider);
+
+    return profileAsync.when(
+      data: (profile) {
+        final role = profile?.role.toLowerCase() ?? '';
+        final isVocalist = role == 'wokalista';
+
+        return Scaffold(
+          backgroundColor: const Color(0xFF0D0D0D),
+          // Vocalist: no app bar at all — maximum slide area, back to the
+          // songbook only through the bottom touch zone.
+          appBar: isVocalist
+              ? null
+              : AppBar(
+                  backgroundColor: const Color(0xFF0D0D0D),
+                  foregroundColor: const Color(0xFFEDEDED),
+                  title: songAsync.when(
+                    data: (song) => Text(song?.title ?? 'Widok piosenki'),
+                    loading: () => const Text('Widok piosenki'),
+                    error: (_, _) => const Text('Widok piosenki'),
+                  ),
+                  elevation: 0,
+                  actions: [_buildFontSizeAction()],
+                ),
+          body: songAsync.when(
+            data: (song) {
+              if (song == null) {
+                return const Center(
+                  child: Text(
+                    'Piosenka nie znaleziona',
+                    style: TextStyle(color: Color(0xFFEDEDED)),
+                  ),
+                );
+              }
+
+              if (isVocalist) {
+                return VocalistSlidesView(
+                  slides: _splitSlides(song.lyrics),
+                  songId: song.id,
+                );
+              }
+              if (role.contains('perkus') || role.contains('drummer')) {
+                return DrummerView(song: song, activeProfile: profile);
+              }
+              // Every other role/instrument lands in the full
+              // instrumentalist layout — no raw-text fallback view.
+              return chordSetsAsync.when(
+                data: (chordSets) => InstrumentalistView(
+                  song: song,
+                  chordSets: chordSets,
+                  activeProfile: profile,
+                ),
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (error, stack) => Center(
+                  child: Text(
+                    'Błąd: $error',
+                    style: const TextStyle(color: Color(0xFFEDEDED)),
+                  ),
+                ),
+              );
+            },
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (error, stack) => Center(
+              child: Text(
+                'Błąd: $error',
+                style: const TextStyle(color: Color(0xFFEDEDED)),
+              ),
+            ),
+          ),
+        );
+      },
+      loading: () => const Scaffold(
+        backgroundColor: Color(0xFF0D0D0D),
+        body: Center(child: CircularProgressIndicator()),
+      ),
+      error: (error, stack) => Scaffold(
+        backgroundColor: const Color(0xFF0D0D0D),
+        body: Center(
+          child: Text(
+            'Błąd: $error',
+            style: const TextStyle(color: Color(0xFFEDEDED)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// App-bar font-size action: a bare `Icons.format_size` icon (no mode
+  /// label) opening a menu with the five modes. Selecting one persists it
+  /// (SharedPreferences) and every layout — VocalistSlidesView,
+  /// InstrumentalistView (Chords and Continuous lyrics) and DrummerView —
+  /// re-renders instantly through the shared Riverpod provider.
+  Widget _buildFontSizeAction() {
+    final modeAsync = ref.watch(songFontSizeModeProvider);
+
+    return PopupMenuButton<SongFontSizeMode>(
+      tooltip: 'Rozmiar czcionki',
+      onSelected: (mode) =>
+          ref.read(songFontSizeModeProvider.notifier).setMode(mode),
+      itemBuilder: (context) => [
+        for (final mode in SongFontSizeMode.values)
+          PopupMenuItem<SongFontSizeMode>(
+            value: mode,
+            child: Row(
+              children: [
+                Icon(
+                  mode == modeAsync.value
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                  size: 18,
+                  color: mode == modeAsync.value
+                      ? const Color(0xFFFFB74D)
+                      : const Color(0xFFB0B0B0),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  mode.name == SongFontSizeMode.auto.name ? 'AUTO' : mode.label,
+                ),
+              ],
+            ),
+          ),
+      ],
+      child: const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 12),
+        child: Icon(Icons.format_size),
+      ),
+    );
+  }
+}
+
+/// Splits raw lyrics into slides on the `---` separator, dropping empty
+/// slides. Returns an empty list when there is no usable lyrics content.
+List<String> _splitSlides(String lyrics) {
+  return lyrics
+      .split('---')
+      .map((slide) => slide.trim())
+      .where((slide) => slide.isNotEmpty)
+      .toList();
+}

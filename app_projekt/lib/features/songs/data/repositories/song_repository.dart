@@ -1,0 +1,471 @@
+import 'dart:convert';
+
+import 'package:drift/drift.dart';
+import 'package:app_projekt/core/database/app_database.dart';
+import 'package:app_projekt/features/songs/data/models/song_model.dart';
+
+// Repository interface for songs
+abstract class SongRepository {
+  Future<List<SongModel>> getAllSongs();
+  Future<List<SongModel>> getSongsByTag(String tag);
+  Future<SearchResults> searchSongs(String query);
+  Future<SongModel?> getSongById(String id);
+  Future<List<AltTitleModel>> getAltTitlesBySongId(String songId);
+  Future<List<ChordSetModel>> getChordSetsBySongId(String songId);
+  Future<List<SongTagModel>> getTagsBySongId(String songId);
+  Future<void> insertSong(SongModel song, List<AltTitleModel> altTitles, List<ChordSetModel> chordSets, List<SongTagModel> tags);
+  Future<void> updateSong(SongModel song, List<AltTitleModel> altTitles, List<ChordSetModel> chordSets, List<SongTagModel> tags);
+  Future<void> deleteSong(String songId);
+  Future<void> deleteAllSongs();
+  Future<List<String>> getAllTags();
+  Future<List<SongModel>> getRecentlyOpenedSongs(int limit);
+  Future<void> markSongAsOpened(String songId);
+  Future<bool> isDatabaseEmpty();
+  Future<void> seedDatabaseWithSampleSongs();
+}
+
+// Implementation of the song repository using Drift database
+class SongRepositoryImpl implements SongRepository {
+  final AppDatabase database;
+
+  SongRepositoryImpl(this.database);
+
+  @override
+  Future<List<SongModel>> getAllSongs() async {
+    final songs = await database.select(database.songs).get();
+    return songs.map(_toModel).toList();
+  }
+
+  @override
+  Future<List<SongModel>> getSongsByTag(String tag) async {
+    final query = (database.select(database.songTags)..where((t) => t.tag.equals(tag)));
+    final songIds = await query.get();
+    final songIdList = songIds.map((s) => s.songId).toList();
+
+    if (songIdList.isEmpty) return [];
+
+    final songs = await (database.select(database.songs)..where((s) => s.id.isIn(songIdList))).get();
+    return songs.map(_toModel).toList();
+  }
+
+  @override
+  Future<SearchResults> searchSongs(String query) async {
+    final q = query.trim();
+
+    // Stage 1: songs whose main title, alternative title or assigned tag
+    // contains the query.
+    final mainTitleHits =
+        await (database.select(database.songs)..where((s) => s.title.contains(q))).get();
+    final altTitleHits =
+        await (database.select(database.altTitles)..where((t) => t.altTitle.contains(q))).get();
+
+    // Tag matching is done in Dart so the comparison is explicitly
+    // case-insensitive for any character, not just ASCII.
+    final needle = q.toLowerCase();
+    final tagRows = await database.select(database.songTags).get();
+    final tagHits =
+        tagRows.where((t) => t.tag.toLowerCase().contains(needle)).toList();
+    // First matching tag per song, used for the "Tag: ..." subtitle.
+    final tagMatchesBySongId = <String, String>{};
+    for (final hit in tagHits) {
+      tagMatchesBySongId.putIfAbsent(hit.songId, () => hit.tag);
+    }
+
+    final mainTitleIds = mainTitleHits.map((s) => s.id).toSet();
+    final titleSongIds = mainTitleIds
+      ..addAll(altTitleHits.map((t) => t.songId))
+      ..addAll(tagHits.map((t) => t.songId));
+
+    // Songs matched only by an alternative title or a tag need a second
+    // lookup to fetch their row.
+    final nonMainIds = titleSongIds.difference(mainTitleIds).toList();
+    final otherMatches = nonMainIds.isEmpty
+        ? <Song>[]
+        : await (database.select(database.songs)..where((s) => s.id.isIn(nonMainIds))).get();
+
+    final titleMatches = [...mainTitleHits, ...otherMatches].map(_toModel).toList();
+
+    // Stage 2: songs containing the query in the lyrics (but not already
+    // matched by a title above).
+    final lyricsHits =
+        await (database.select(database.songs)..where((s) => s.lyrics.contains(q))).get();
+    final lyricsMatches = lyricsHits
+        .where((s) => !titleSongIds.contains(s.id))
+        .map(_toModel)
+        .toList();
+
+    return SearchResults(
+      titleMatches: titleMatches,
+      lyricsMatches: lyricsMatches,
+      tagMatchesBySongId: tagMatchesBySongId,
+    );
+  }
+
+  SongModel _toModel(Song song) {
+    return SongModel(
+      id: song.id,
+      title: song.title,
+      lyrics: song.lyrics,
+      bpm: song.bpm,
+      // Legacy rows may have a NULL value before the v2 migration.
+      timeSignature: song.timeSignature ?? '4/4',
+      createdAt: song.createdAt,
+      updatedAt: song.updatedAt,
+    );
+  }
+
+  @override
+  Future<SongModel?> getSongById(String id) async {
+    final songs = await (database.select(database.songs)..where((s) => s.id.equals(id))).get();
+    if (songs.isEmpty) return null;
+
+    return _toModel(songs.first);
+  }
+
+  @override
+  Future<List<AltTitleModel>> getAltTitlesBySongId(String songId) async {
+    final altTitles = await (database.select(database.altTitles)..where((t) => t.songId.equals(songId))).get();
+    return altTitles.map((t) => AltTitleModel(
+      songId: t.songId,
+      altTitle: t.altTitle,
+    )).toList();
+  }
+
+  @override
+  Future<List<ChordSetModel>> getChordSetsBySongId(String songId) async {
+    final chordSets = await (database.select(database.chordSets)..where((c) => c.songId.equals(songId))).get();
+    return chordSets.map((c) => ChordSetModel(
+      songId: c.songId,
+      key: c.key,
+      capo: c.capo,
+      chords: c.chords,
+      isDefault: c.isDefault,
+      defaultProfileIds: ChordSetModel.decodeDefaultProfileIds(
+        c.defaultProfileIds,
+      ),
+    )).toList();
+  }
+
+  @override
+  Future<List<SongTagModel>> getTagsBySongId(String songId) async {
+    final tags = await (database.select(database.songTags)..where((t) => t.songId.equals(songId))).get();
+    return tags.map((t) => SongTagModel(
+      songId: t.songId,
+      tag: t.tag,
+    )).toList();
+  }
+
+  @override
+  Future<void> insertSong(SongModel song, List<AltTitleModel> altTitles, List<ChordSetModel> chordSets, List<SongTagModel> tags) async {
+    await database.transaction(() async {
+      // Insert main song
+      await database.songs.insertOnConflictUpdate(SongsCompanion(
+        id: Value(song.id),
+        title: Value(song.title),
+        lyrics: Value(song.lyrics),
+        bpm: Value(song.bpm),
+        timeSignature: Value(song.timeSignature),
+        createdAt: Value(song.createdAt),
+        updatedAt: Value(song.updatedAt),
+      ));
+
+      // Insert alternative titles
+      for (final altTitle in altTitles) {
+        await database.altTitles.insertOnConflictUpdate(AltTitlesCompanion(
+          songId: Value(altTitle.songId),
+          altTitle: Value(altTitle.altTitle),
+        ));
+      }
+
+      // Insert chord sets
+      for (final chordSet in chordSets) {
+        await database.chordSets.insertOnConflictUpdate(ChordSetsCompanion(
+          songId: Value(chordSet.songId),
+          key: Value(chordSet.key),
+          capo: Value(chordSet.capo),
+          chords: Value(chordSet.chords),
+          isDefault: Value(chordSet.isDefault),
+          defaultProfileIds: Value(jsonEncode(chordSet.defaultProfileIds)),
+        ));
+      }
+
+      // Insert tags
+      for (final tag in tags) {
+        await database.songTags.insertOnConflictUpdate(SongTagsCompanion(
+          songId: Value(tag.songId),
+          tag: Value(tag.tag),
+        ));
+      }
+    });
+  }
+
+  @override
+  Future<void> updateSong(SongModel song, List<AltTitleModel> altTitles, List<ChordSetModel> chordSets, List<SongTagModel> tags) async {
+    await database.transaction(() async {
+      // Update main song
+      await database.update(database.songs).replace(SongsCompanion(
+        id: Value(song.id),
+        title: Value(song.title),
+        lyrics: Value(song.lyrics),
+        bpm: Value(song.bpm),
+        timeSignature: Value(song.timeSignature),
+        createdAt: Value(song.createdAt),
+        updatedAt: Value(song.updatedAt),
+      ));
+
+      // Delete existing alt titles
+      await (database.delete(database.altTitles)..where((t) => t.songId.equals(song.id))).go();
+
+      // Insert alternative titles
+      for (final altTitle in altTitles) {
+        await database.altTitles.insertOnConflictUpdate(AltTitlesCompanion(
+          songId: Value(altTitle.songId),
+          altTitle: Value(altTitle.altTitle),
+        ));
+      }
+
+      // Delete existing chord sets
+      await (database.delete(database.chordSets)..where((c) => c.songId.equals(song.id))).go();
+
+      // Insert chord sets
+      for (final chordSet in chordSets) {
+        await database.chordSets.insertOnConflictUpdate(ChordSetsCompanion(
+          songId: Value(chordSet.songId),
+          key: Value(chordSet.key),
+          capo: Value(chordSet.capo),
+          chords: Value(chordSet.chords),
+          isDefault: Value(chordSet.isDefault),
+          defaultProfileIds: Value(jsonEncode(chordSet.defaultProfileIds)),
+        ));
+      }
+
+      // Delete existing tags
+      await (database.delete(database.songTags)..where((t) => t.songId.equals(song.id))).go();
+
+      // Insert tags
+      for (final tag in tags) {
+        await database.songTags.insertOnConflictUpdate(SongTagsCompanion(
+          songId: Value(tag.songId),
+          tag: Value(tag.tag),
+        ));
+      }
+    });
+  }
+
+  @override
+  Future<void> deleteSong(String songId) async {
+    await database.transaction(() async {
+      await (database.delete(database.songs)..where((s) => s.id.equals(songId))).go();
+      await (database.delete(database.altTitles)..where((t) => t.songId.equals(songId))).go();
+      await (database.delete(database.chordSets)..where((c) => c.songId.equals(songId))).go();
+      await (database.delete(database.songTags)..where((t) => t.songId.equals(songId))).go();
+    });
+  }
+
+  @override
+  Future<void> deleteAllSongs() async {
+    // One transaction: remove dependent rows first (foreign keys), then
+    // the songs themselves.
+    await database.transaction(() async {
+      await database.delete(database.musicianNotes).go();
+      await database.delete(database.songTags).go();
+      await database.delete(database.chordSets).go();
+      await database.delete(database.altTitles).go();
+      await database.delete(database.songs).go();
+    });
+  }
+
+  @override
+  Future<List<String>> getAllTags() async {
+    final tags = await database.select(database.songTags).get();
+    return tags.map((t) => t.tag).toSet().toList();
+  }
+
+  @override
+  Future<List<SongModel>> getRecentlyOpenedSongs(int limit) async {
+    // This would require a separate table or field for tracking recently opened songs
+    // For now, we'll return an empty list
+    return [];
+  }
+
+  @override
+  Future<void> markSongAsOpened(String songId) async {
+    // This would require a separate table or field for tracking recently opened songs
+    // For now, we'll do nothing
+  }
+
+  @override
+  Future<bool> isDatabaseEmpty() async {
+    final count = await database.select(database.songs).map((s) => 1).getSingleOrNull();
+    return count == null;
+  }
+
+  @override
+  Future<void> seedDatabaseWithSampleSongs() async {
+    // Check if database is empty
+    if (!await isDatabaseEmpty()) {
+      return; // Don't seed if not empty
+    }
+
+    // Sample songs data
+    final sampleSongs = [
+      {
+        'title': 'Amen',
+        'bpm': 72,
+        'timeSignature': '4/4',
+        'altTitles': ['Amen Corner', 'Amen Break'],
+        'tags': ['Do Ducha', 'Psalmy'],
+        'chordSets': [
+          {
+            'key': 'C',
+            'capo': 0,
+            'chords': 'C   G   Am  F\nAmen, amen, amen',
+            'isDefault': true
+          }
+        ],
+        'lyrics': 'Amen, amen, amen\n---\nAmen, amen, amen'
+      },
+      {
+        'title': 'Amazing Grace',
+        'bpm': 60,
+        'timeSignature': '3/4',
+        'altTitles': ['Amazing Grace Full', 'Grace'],
+        'tags': ['Do Ducha', 'Psalmy'],
+        'chordSets': [
+          {
+            'key': 'G',
+            'capo': 0,
+            'chords': 'G   C   D   Em\nAmazing grace, how sweet the sound',
+            'isDefault': true
+          }
+        ],
+        'lyrics': 'Amazing grace, how sweet the sound\nThat saved a wretch like me\n---\nI once was lost but now am found'
+      },
+      {
+        'title': 'Blessed Be',
+        'bpm': 70,
+        'timeSignature': '4/4',
+        'altTitles': ['Blessed Be You'],
+        'tags': ['Do Ducha'],
+        'chordSets': [
+          {
+            'key': 'Dm',
+            'capo': 0,
+            'chords': 'Dm   G   C   F\nBlessed be the name',
+            'isDefault': true
+          }
+        ],
+        'lyrics': 'Blessed be the name\nThat\'s on the lips of God\n---\nBlessed be the name\nOf the Lord'
+      },
+      {
+        'title': 'Come Thou Fount',
+        'bpm': 66,
+        'timeSignature': '3/4',
+        'altTitles': ['Come Thou Fount of Every Blessing'],
+        'tags': ['Do Ducha', 'Psalmy'],
+        'chordSets': [
+          {
+            'key': 'F',
+            'capo': 0,
+            'chords': 'F   C   G   Am\nCome thou fount of every blessing',
+            'isDefault': true
+          }
+        ],
+        'lyrics': 'Come thou fount of every blessing\nTune my heart to sing thy grace\n---\nStreams of mercy, never ceasing\nCall for songs of praise'
+      },
+      {
+        'title': 'Dancing in the Dark',
+        'bpm': 112,
+        'timeSignature': '4/4',
+        'altTitles': ['Dancing'],
+        'tags': ['O krzyżu'],
+        'chordSets': [
+          {
+            'key': 'Am',
+            'capo': 0,
+            'chords': 'Am   F   C   G\nDancing in the dark',
+            'isDefault': true
+          }
+        ],
+        'lyrics': 'Dancing in the dark\n---\nDancing in the dark'
+      },
+      {
+        'title': 'Eternal Father',
+        'bpm': 60,
+        'timeSignature': '3/4',
+        'altTitles': ['Eternal Father Strong to Save'],
+        'tags': ['Do Ducha'],
+        'chordSets': [
+          {
+            'key': 'C',
+            'capo': 0,
+            'chords': 'C   G   Am  F\nEternal father, strong to save',
+            'isDefault': true
+          }
+        ],
+        'lyrics': 'Eternal father, strong to save\nWho o\'er the raging billows stand\n---\nThou who didst so loved the world\nThou didst give thy only son'
+      },
+      {
+        'title': 'For the Sake of His Name',
+        'bpm': 100,
+        'timeSignature': '4/4',
+        'altTitles': ['For the Sake'],
+        'tags': ['O krzyżu'],
+        'chordSets': [
+          {
+            'key': 'D',
+            'capo': 0,
+            'chords': 'D   A   B   G#m\nFor the sake of his name',
+            'isDefault': true
+          }
+        ],
+        'lyrics': 'For the sake of his name\n---\nFor the sake of his name'
+      },
+      {
+        'title': 'Go Tell It On the Mountain',
+        'bpm': 76,
+        'timeSignature': '4/4',
+        'altTitles': ['Tell It On the Mountain'],
+        'tags': ['Do Ducha', 'Psalmy'],
+        'chordSets': [
+          {
+            'key': 'G',
+            'capo': 0,
+            'chords': 'G   C   D   Em\nGo tell it on the mountain',
+            'isDefault': true
+          }
+        ],
+        'lyrics': 'Go tell it on the mountain\nOver the hill and everywhere\n---\nGo tell it on the mountain\nThat Jesus Christ is born'
+      }
+    ];
+
+    for (final songData in sampleSongs) {
+      final song = SongModel.create(
+        title: songData['title'] as String,
+        lyrics: songData['lyrics'] as String,
+        bpm: songData['bpm'] as int,
+        timeSignature: songData['timeSignature'] as String,
+      );
+
+      final altTitles = (songData['altTitles'] as List)
+          .map((alt) => AltTitleModel(songId: song.id, altTitle: alt as String))
+          .toList();
+
+      final chordSets = (songData['chordSets'] as List)
+          .map((chordSet) => ChordSetModel(
+                songId: song.id,
+                key: chordSet['key'] as String,
+                capo: chordSet['capo'] as int,
+                chords: chordSet['chords'] as String,
+                isDefault: chordSet['isDefault'] as bool,
+              ))
+          .toList();
+
+      final tags = (songData['tags'] as List)
+          .map((tag) => SongTagModel(songId: song.id, tag: tag as String))
+          .toList();
+
+      await insertSong(song, altTitles, chordSets, tags);
+    }
+  }
+}
