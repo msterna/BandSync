@@ -50,63 +50,68 @@ class SongRepositoryImpl implements SongRepository {
 
   @override
   Future<SearchResults> searchSongs(String query) async {
-    final q = query.trim();
+    // All filtering happens in Dart: SQLite's LIKE is not reliably
+    // case-insensitive for non-ASCII characters, so we lowercase every
+    // field on both sides of the comparison. Dart's toLowerCase()/contains()
+    // handle the full Unicode range, including Polish diacritics
+    // (Ą, Ć, Ę, Ł, Ń, Ó, Ś, Ź, Ż).
+    final needle = query.trim().toLowerCase();
+
+    final songs = await database.select(database.songs).get();
+    final altTitles = await database.select(database.altTitles).get();
+    final tagRows = await database.select(database.songTags).get();
 
     // Stage 1: songs whose main title, alternative title or assigned tag
     // contains the query.
     final mainTitleHits =
-        await (database.select(database.songs)..where((s) => s.title.contains(q))).get();
-    final altTitleHits =
-        await (database.select(database.altTitles)..where((t) => t.altTitle.contains(q))).get();
-
-    // Tag matching is done in Dart so the comparison is explicitly
-    // case-insensitive for any character, not just ASCII.
-    final needle = q.toLowerCase();
-    final tagRows = await database.select(database.songTags).get();
+        songs.where((s) => s.title.toLowerCase().contains(needle)).toList();
+    final altTitleHits = altTitles
+        .where((t) => t.altTitle.toLowerCase().contains(needle))
+        .toList();
     final tagHits =
         tagRows.where((t) => t.tag.toLowerCase().contains(needle)).toList();
+
     // First matching tag per song, used for the "Tag: ..." subtitle.
     final tagMatchesBySongId = <String, String>{};
     for (final hit in tagHits) {
       tagMatchesBySongId.putIfAbsent(hit.songId, () => hit.tag);
     }
 
-    final mainTitleIds = mainTitleHits.map((s) => s.id).toSet();
-    final titleSongIds = mainTitleIds
-      ..addAll(altTitleHits.map((t) => t.songId))
-      ..addAll(tagHits.map((t) => t.songId));
+    // Songs matched via an alternative title (but not also by the main
+    // title) get a "→ Tytuł główny" subtitle pointing at the main title.
+    final mainTitleSongIds = mainTitleHits.map((s) => s.id).toSet();
+    final altTitleMatchIds = altTitleHits
+        .map((t) => t.songId)
+        .where((id) => !mainTitleSongIds.contains(id))
+        .toSet();
 
-    // Songs matched only by an alternative title or a tag need a second
-    // lookup to fetch their row.
-    final nonMainIds = titleSongIds.difference(mainTitleIds).toList();
-    final otherMatches = nonMainIds.isEmpty
-        ? <Song>[]
-        : await (database.select(database.songs)..where((s) => s.id.isIn(nonMainIds))).get();
+    final titleSongIds = <String>{
+      ...mainTitleSongIds,
+      ...altTitleHits.map((t) => t.songId),
+      ...tagHits.map((t) => t.songId),
+    };
 
     // Tag-matched songs are listed first: a tag match is a stronger intent
     // than a title match, so their "Tag: ..." subtitle is what the user
     // sees first. The list layer groups them by first letter anyway.
-    final matchesById = {for (final song in mainTitleHits) song.id: song};
-    for (final song in otherMatches) {
-      matchesById.putIfAbsent(song.id, () => song);
-    }
+    final songsById = {for (final song in songs) song.id: song};
     final orderedSongIds = <String>{
       ...tagHits.map((t) => t.songId),
       ...altTitleHits.map((t) => t.songId),
       ...mainTitleHits.map((s) => s.id),
     };
     final titleMatches = orderedSongIds
-        .map((id) => matchesById[id])
+        .map((id) => songsById[id])
         .nonNulls
         .map(_toModel)
         .toList();
 
     // Stage 2: songs containing the query in the lyrics (but not already
     // matched by a title above).
-    final lyricsHits =
-        await (database.select(database.songs)..where((s) => s.lyrics.contains(q))).get();
-    final lyricsMatches = lyricsHits
-        .where((s) => !titleSongIds.contains(s.id))
+    final lyricsMatches = songs
+        .where((s) =>
+            !titleSongIds.contains(s.id) &&
+            s.lyrics.toLowerCase().contains(needle))
         .map(_toModel)
         .toList();
 
@@ -114,6 +119,7 @@ class SongRepositoryImpl implements SongRepository {
       titleMatches: titleMatches,
       lyricsMatches: lyricsMatches,
       tagMatchesBySongId: tagMatchesBySongId,
+      altTitleMatchIds: altTitleMatchIds,
     );
   }
 

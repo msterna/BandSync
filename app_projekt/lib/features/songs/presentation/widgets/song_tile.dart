@@ -13,11 +13,16 @@ class SongTile extends StatelessWidget {
   /// `Tag: <name>` subtitle under the title.
   final String? tagLabel;
 
+  /// True when the song was found via an alternative title only; renders a
+  /// `→ Tytuł główny` subtitle under the title.
+  final bool altTitleMatch;
+
   const SongTile({
     super.key,
     required this.song,
     this.lyricsSnippet,
     this.tagLabel,
+    this.altTitleMatch = false,
   });
 
   @override
@@ -28,9 +33,9 @@ class SongTile extends StatelessWidget {
         title: Text(song.title),
         subtitle: lyricsSnippet != null
             ? Text(lyricsSnippet!, maxLines: 2, overflow: TextOverflow.ellipsis)
-            : (tagLabel == null
-                  ? null
-                  : Text('Tag: $tagLabel')),
+            : tagLabel != null
+            ? Text('Tag: $tagLabel')
+            : (altTitleMatch ? const Text('→ Tytuł główny') : null),
         onTap: () {
           // Navigate to song viewer
           context.push('/song-viewer/${song.id}');

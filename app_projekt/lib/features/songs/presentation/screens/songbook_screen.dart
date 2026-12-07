@@ -232,6 +232,8 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
             tagLabel: isSearchingTagMatch
                 ? results.tagMatchesBySongId[song.id]
                 : null,
+            altTitleMatch:
+                isSearchingTagMatch && results.altTitleMatchIds.contains(song.id),
           ),
       ],
     ];

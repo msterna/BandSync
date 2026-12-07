@@ -113,10 +113,15 @@ class SearchResults {
   /// subtitle under the song title.
   final Map<String, String> tagMatchesBySongId;
 
+  /// Song ids matched through an alternative title only (the main title did
+  /// not match). Rendered as a "→ Tytuł główny" subtitle under the main title.
+  final Set<String> altTitleMatchIds;
+
   const SearchResults({
     required this.titleMatches,
     required this.lyricsMatches,
     this.tagMatchesBySongId = const {},
+    this.altTitleMatchIds = const {},
   });
 
   bool get isEmpty => titleMatches.isEmpty && lyricsMatches.isEmpty;
