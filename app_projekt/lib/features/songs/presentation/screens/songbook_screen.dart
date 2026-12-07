@@ -12,7 +12,8 @@ import 'package:app_projekt/features/songs/presentation/widgets/song_tile.dart';
 ///
 /// Two-column layout spanning the full screen height: the left [Expanded]
 /// column holds all the songbook content (search banner, A-Z letter grid and
-/// the scrollable recently-opened/tags/song sections), while the right column
+/// the scrollable recently-opened/song sections with the tags section at the
+/// very bottom), while the right column
 /// keeps the alphabet index bar at a fixed width and full screen height.
 /// Nothing is layered on top of the list, so content never slips under the
 /// bar and the layout cannot overflow in any orientation. Tapping a letter
@@ -92,7 +93,7 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // Left column: search banner, letter grid and the scrollable content
-        // (recently opened, tags, song sections). Its width shrinks to leave
+        // (recently opened, song sections, tags at the bottom). Its width shrinks to leave
         // room for the alphabet bar, so nothing slips under the bar.
         Expanded(
           child: Column(
@@ -110,7 +111,6 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
                   controller: _scrollController,
                   slivers: [
                     SliverToBoxAdapter(child: _buildRecentlyOpened(recentlyAsync)),
-                    SliverToBoxAdapter(child: _buildTagsSection(tagsAsync)),
                     SliverToBoxAdapter(
                       child: resultsAsync.when(
                         loading: () => const Padding(
@@ -127,6 +127,10 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
                         ),
                       ),
                     ),
+                    // Tags live at the very bottom of the list, below all
+                    // songs, so song titles start right under the letter grid.
+                    SliverToBoxAdapter(child: _buildTagsSection(tagsAsync)),
+                    const SliverToBoxAdapter(child: SizedBox(height: 32.0)),
                   ],
                 ),
               ),
@@ -289,7 +293,10 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
     );
   }
 
+  /// Tag chips at the bottom of the list. Tapping a tag puts its name in
+  /// the search field, so the song list filters by that tag.
   Widget _buildTagsSection(AsyncValue<List<String>> snapshot) {
+    final query = ref.watch(searchQueryProvider);
     return snapshot.when(
       data: (tags) {
         if (tags.isEmpty) return const SizedBox.shrink();
@@ -313,12 +320,13 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
                 itemBuilder: (context, index) {
                   return Container(
                     margin: const EdgeInsets.only(right: 8.0),
+                    // Tapping a tag searches the song list for it.
                     child: FilterChip(
                       label: Text(tags[index]),
-                      selected: false,
-                      onSelected: (selected) {
-                        // Handle tag filtering.
-                      },
+                      selected: query.trim().toLowerCase() == tags[index].toLowerCase(),
+                      onSelected: (selected) => ref
+                          .read(searchQueryProvider.notifier)
+                          .setQuery(selected ? tags[index] : ''),
                     ),
                   );
                 },

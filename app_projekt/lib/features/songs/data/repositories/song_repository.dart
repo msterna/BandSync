@@ -83,7 +83,23 @@ class SongRepositoryImpl implements SongRepository {
         ? <Song>[]
         : await (database.select(database.songs)..where((s) => s.id.isIn(nonMainIds))).get();
 
-    final titleMatches = [...mainTitleHits, ...otherMatches].map(_toModel).toList();
+    // Tag-matched songs are listed first: a tag match is a stronger intent
+    // than a title match, so their "Tag: ..." subtitle is what the user
+    // sees first. The list layer groups them by first letter anyway.
+    final matchesById = {for (final song in mainTitleHits) song.id: song};
+    for (final song in otherMatches) {
+      matchesById.putIfAbsent(song.id, () => song);
+    }
+    final orderedSongIds = <String>{
+      ...tagHits.map((t) => t.songId),
+      ...altTitleHits.map((t) => t.songId),
+      ...mainTitleHits.map((s) => s.id),
+    };
+    final titleMatches = orderedSongIds
+        .map((id) => matchesById[id])
+        .nonNulls
+        .map(_toModel)
+        .toList();
 
     // Stage 2: songs containing the query in the lyrics (but not already
     // matched by a title above).
