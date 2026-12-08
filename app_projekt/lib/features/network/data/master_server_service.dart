@@ -80,6 +80,22 @@ class MasterServerService {
   String? get currentSongId => _currentSongId;
   int? get currentSlideIndex => _currentSlideIndex;
 
+  /// Records the song opened on the device hosting the server so the live
+  /// state can be re-published to clients that connect later. A new song
+  /// starts at the first slide, so the live slide index is cleared.
+  void setCurrentLiveSong(String songId) {
+    _currentSongId = songId;
+    _currentSlideIndex = null;
+    onStatusChanged?.call();
+  }
+
+  /// Records the slide index currently shown on the device hosting the
+  /// server.
+  void setCurrentLiveSlide(int slideIndex) {
+    _currentSlideIndex = slideIndex;
+    onStatusChanged?.call();
+  }
+
   List<ConnectedClient> get clients {
     final snapshots = _clients.values
         .map(

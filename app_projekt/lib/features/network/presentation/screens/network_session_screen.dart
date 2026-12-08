@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
-import 'package:app_projekt/features/song_viewer/presentation/providers/live_follow_provider.dart';
 
 import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 
@@ -28,12 +27,6 @@ class _NetworkSessionScreenState extends ConsumerState<NetworkSessionScreen> {
   final TextEditingController _portController = TextEditingController(
     text: '$defaultPort',
   );
-
-  // Serializes live-song navigations so overlapping messages cannot stack
-  // viewer screens on the navigator.
-  Future<void> _liveNavigation = Future.value();
-  String? _lastLiveSongId;
-  String? _lastLiveSlideKey;
 
   @override
   void dispose() {
@@ -65,47 +58,6 @@ class _NetworkSessionScreenState extends ConsumerState<NetworkSessionScreen> {
 
   void unawaitedGuarded(Future<void> future) {
     future.catchError((_) {});
-  }
-
-  /// Handles one client-status update: live-song navigation and live-slide
-  /// following for the vocalist view.
-  void _handleLiveStatusChange(ClientStatus? status) {
-    if (status == null ||
-        status.state != ClientConnectionState.connected ||
-        !status.followLive) {
-      _lastLiveSongId = null;
-      return;
-    }
-    final songId = status.liveSongId;
-    if (songId == null) return;
-
-    if (songId != _lastLiveSongId) {
-      _lastLiveSongId = songId;
-      _lastLiveSlideKey = null;
-      _liveNavigation = _liveNavigation
-          .catchError((_) {})
-          .then((_) => _navigateToLiveSong(songId));
-    }
-
-    final slideIndex = status.liveSlideIndex;
-    if (slideIndex == null) return;
-    final slideKey = '$songId#$slideIndex';
-    if (slideKey == _lastLiveSlideKey) return;
-    _lastLiveSlideKey = slideKey;
-    if (!mounted) return;
-    unawaitedGuarded(
-      ref.read(liveSlideTargetProvider.notifier).apply(
-            songId: songId,
-            slideIndex: slideIndex,
-          ),
-    );
-  }
-
-  /// Opens [SongViewerScreen] for the song the master is showing, replacing
-  /// whatever screen the client currently displays.
-  Future<void> _navigateToLiveSong(String songId) async {
-    if (!mounted) return;
-    context.go('/song-viewer/$songId');
   }
 
   Future<void> _startMasterServer() async {
@@ -172,25 +124,8 @@ class _NetworkSessionScreenState extends ConsumerState<NetworkSessionScreen> {
       }
     });
 
-    // Live control: a connected client following the leader navigates to the
-    // song the master just opened, and the vocalist view follows the live
-    // slide index.
-    ref.listen(clientConnectionProvider, (previous, next) {
-      _handleLiveStatusChange(next.value);
-    });
-
-    // While hosting the master server, push the live song/slide to clients
-    // whenever this device changes them (server tracks the live state).
-    ref.listen(masterServerProvider, (previous, next) {
-      final master = next.value;
-      final previousMaster = previous?.value;
-      if (master == null ||
-          !master.isRunning ||
-          previousMaster?.isRunning != true) {
-        return;
-      }
-      ref.read(masterServerProvider.notifier).broadcastCurrentLiveState();
-    });
+    // Live song/slide following is handled globally in the app root
+    // (main.dart), so it keeps working outside this screen.
 
     final mode = modeAsync.value ?? NetworkMode.solo;
 

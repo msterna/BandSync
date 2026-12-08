@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
+import 'package:app_projekt/features/song_viewer/presentation/providers/live_follow_provider.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
 import 'package:app_projekt/features/musician_profiles/presentation/screens/profile_selection_screen.dart';
 import 'package:app_projekt/features/musician_profiles/presentation/screens/home_screen.dart';
@@ -12,11 +16,22 @@ import 'package:app_projekt/features/settings/presentation/screens/settings_scre
 import 'package:app_projekt/features/song_editor/presentation/screens/song_editor_screen.dart';
 
 void main() {
-  runApp(ProviderScope(child: MyApp()));
+  runApp(const ProviderScope(child: MyApp()));
 }
 
-class MyApp extends StatelessWidget {
-  MyApp({super.key});
+class MyApp extends ConsumerStatefulWidget {
+  const MyApp({super.key});
+
+  @override
+  ConsumerState<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends ConsumerState<MyApp> {
+  // Dedupe state for the global live-follow listener, kept here (not in
+  // NetworkSessionScreen) so live song/slide following survives navigation
+  // back to the songbook.
+  String? _lastLiveSongId;
+  String? _lastLiveSlideKey;
 
   final _router = GoRouter(
     initialLocation: '/',
@@ -79,6 +94,21 @@ class MyApp extends StatelessWidget {
   // they are opened from.
   @override
   Widget build(BuildContext context) {
+    // Global live-follow listener: handles `live_song_changed` /
+    // `live_slide_changed` no matter which screen is open. Lives in the app
+    // root so it is never torn down by navigation (NetworkSessionScreen
+    // disposal used to kill the only listener).
+    ref.listen(
+      clientConnectionProvider.select((asyncValue) => asyncValue.value),
+      (previous, next) => _handleClientStatus(next),
+    );
+    // While this device hosts the master server, push the current live
+    // state to every client that just got authorized.
+    ref.listen(
+      masterServerProvider.select((asyncValue) => asyncValue.value),
+      (previous, next) => _handleMasterStatus(next, previous),
+    );
+
     return MaterialApp.router(
       title: 'BandSync',
       theme: ThemeData(
@@ -128,6 +158,58 @@ class MyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       routerConfig: _router,
     );
+  }
+
+  /// Client side of live control: navigates to the song the master is
+  /// showing and feeds the live slide index to the vocalist slides view.
+  /// Runs only while connected and "follow leader live" is enabled.
+  void _handleClientStatus(ClientStatus? status) {
+    if (status == null ||
+        !status.isConnected ||
+        !status.followLive) {
+      _lastLiveSongId = null;
+      return;
+    }
+    final songId = status.liveSongId;
+    if (songId == null) return;
+
+    if (songId != _lastLiveSongId) {
+      _lastLiveSongId = songId;
+      _lastLiveSlideKey = null;
+      _router.go('/song-viewer/$songId');
+    }
+
+    final slideIndex = status.liveSlideIndex;
+    if (slideIndex == null) return;
+    final slideKey = '$songId#$slideIndex';
+    if (slideKey == _lastLiveSlideKey) return;
+    _lastLiveSlideKey = slideKey;
+    // Store the request even if it arrives right after the song was opened:
+    // VocalistSlidesView reads the last target when it build, so an early
+    // message is never lost.
+    unawaited(
+      ref
+          .read(liveSlideTargetProvider.notifier)
+          .apply(songId: songId, slideIndex: slideIndex)
+          .catchError((_) {}),
+    );
+  }
+
+  /// Master side of live control: when the number of authorized clients
+  /// grows, a device just joined, so send it the song/slide already on
+  /// screen.
+  void _handleMasterStatus(
+    MasterServerStatus? status,
+    MasterServerStatus? previous,
+  ) {
+    if (status == null || !status.isRunning) return;
+    final previousAuthorized =
+        (previous != null && previous.isRunning)
+            ? previous.authorizedClientCount
+            : 0;
+    if (status.authorizedClientCount > previousAuthorized) {
+      ref.read(masterServerProvider.notifier).broadcastCurrentLiveState();
+    }
   }
 }
 

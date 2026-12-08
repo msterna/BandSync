@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
-import 'package:go_router/go_router.dart';
 
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
@@ -50,12 +49,6 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
     _publishLiveSongIfNeeded();
   }
 
-  /// Effective live song of this client: connected + following + received.
-  String? _followedSongId(ClientStatus? status) =>
-      status == null || !status.isConnected || !status.followLive
-          ? null
-          : status.liveSongId;
-
   /// Master side of live control: opening a song on the device hosting the
   /// master server announces it to every connected client.
   void _publishLiveSongIfNeeded() {
@@ -81,22 +74,9 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
     final chordSetsAsync = ref.watch(chordSetsBySongIdProvider(widget.songId));
     final profileAsync = ref.watch(activeMusicianProfileProvider);
 
-    // Client side of live control: when the master opens a song while this
-    // device is already inside the viewer, switch to it (live following is
-    // validated by the notifier).
-    ref.listen(clientConnectionProvider.select((value) => value.value), (
-      previous,
-      next,
-    ) {
-      final followedSongId = _followedSongId(next);
-      if (followedSongId == null || followedSongId == widget.songId) return;
-      if (_followedSongId(previous) == followedSongId) return;
-      // Only follow while this client's own viewer did not open another song.
-      if (_lastPublishedLiveSongId != null) return;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) context.go('/song-viewer/$followedSongId');
-      });
-    });
+    // Client-side live following (master opens a song while this client is
+    // in the viewer) is handled by the global listener in main.dart, which
+    // routes to '/song-viewer/<id>' regardless of the open screen.
 
     return profileAsync.when(
       data: (profile) {

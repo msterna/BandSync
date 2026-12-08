@@ -94,13 +94,16 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
 
     // Follow the slide pushed by the master over the network: the request
     // is already clamped to the slide count by LiveSlideTargetNotifier.
+    // The target survives in the provider until this view consumes it, so a
+    // message arriving right after the song opened is still applied here
+    // (first build included).
     final target = ref.watch(liveSlideTargetProvider);
-    if (target != null &&
-        target.songId == widget.songId &&
-        target.slideIndex != _currentSlideIndex) {
+    if (target != null && target.songId == widget.songId) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        setState(() => _currentSlideIndex = target.slideIndex);
+        if (target.slideIndex != _currentSlideIndex) {
+          setState(() => _currentSlideIndex = target.slideIndex);
+        }
         ref.read(liveSlideTargetProvider.notifier).clear();
       });
     }

@@ -108,6 +108,7 @@ class ClientStatus {
     DateTime? lastSyncAt,
     String? lastSyncError,
     bool clearConnection = false,
+    bool clearLiveSlideIndex = false,
   }) {
     return ClientStatus(
       discoveryActive: discoveryActive ?? this.discoveryActive,
@@ -118,7 +119,9 @@ class ClientStatus {
       serverName: clearConnection ? null : (serverName ?? this.serverName),
       errorMessage: errorMessage,
       liveSongId: liveSongId ?? this.liveSongId,
-      liveSlideIndex: liveSlideIndex ?? this.liveSlideIndex,
+      liveSlideIndex: clearLiveSlideIndex
+          ? null
+          : (liveSlideIndex ?? this.liveSlideIndex),
       followLive: followLive ?? this.followLive,
       syncState: syncState ?? this.syncState,
       lastSyncSummary: lastSyncSummary ?? this.lastSyncSummary,
@@ -323,10 +326,11 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
 
   /// Pushes the master's current live song/slide to all connected clients.
   /// The master hosting the server does not follow itself, so broadcasting
-  /// here is safe.
+  /// here is safe. Used when a new client authorizes, so it immediately
+  /// catches up with the song already on screen.
   void broadcastCurrentLiveState() {
     final songId = _service.currentSongId;
-    if (!isRunningWithClients || songId == null) return;
+    if (!_service.isRunning || songId == null) return;
     _service.broadcastLiveMessage(
       NetworkMessage(
         type: NetworkMessageType.liveSongChanged,
@@ -344,10 +348,6 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
     }
   }
 
-  bool get isRunningWithClients =>
-      _service.isRunning &&
-      ref.read(clientConnectionProvider).value?.isConnected == true;
-
   /// Master-side manual trigger of the database exchange: answers every
   /// connected client's `sync_request` with a fresh snapshot. The clients
   /// merge it into their own databases.
@@ -360,8 +360,11 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
   }
 
   /// Pushes the song currently opened on this device (the device hosting the
-  /// master server) to every connected client.
+  /// master server) to every connected client and records it as the live
+  /// state, so clients connecting later catch up.
   void publishLiveSong(String songId) {
+    if (!_service.isRunning) return;
+    _service.setCurrentLiveSong(songId);
     _service.broadcastLiveMessage(
       NetworkMessage(
         type: NetworkMessageType.liveSongChanged,
@@ -370,8 +373,11 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
     );
   }
 
-  /// Pushes the live slide index to every connected client.
+  /// Pushes the live slide index to every connected client and records it as
+  /// the live state, so clients connecting later catch up.
   void publishLiveSlide(String songId, int slideIndex) {
+    if (!_service.isRunning) return;
+    _service.setCurrentLiveSlide(slideIndex);
     _service.broadcastLiveMessage(
       NetworkMessage(
         type: NetworkMessageType.liveSlideChanged,
@@ -480,10 +486,12 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     if (_discovery != null) return;
     try {
       final discovery = BonsoirDiscovery(type: bandsyncServiceType);
-      discovery.eventStream?.listen(_handleDiscoveryEvent);
+      // `eventStream` is null until initialize() has run, so the listener
+      // must be attached after initialization and before start().
       await discovery.initialize();
-      await discovery.start();
       _discovery = discovery;
+      discovery.eventStream?.listen(_handleDiscoveryEvent);
+      await discovery.start();
       _emit();
     } catch (_) {
       _discovery = null;
@@ -509,13 +517,14 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     if (service == null) return;
     switch (event) {
       case BonsoirDiscoveryServiceFoundEvent():
-        // Resolved services carry host addresses; unresolved ones are
-        // resolved on demand.
+        // bonsoir 7.x: a freshly found service carries no IP yet, so ask the
+        // resolver to update it; the server lands on the list only after the
+        // `resolved` (or `updated`) event below.
         unawaitedGuarded(_resolveService(service));
       case BonsoirDiscoveryServiceResolvedEvent():
       case BonsoirDiscoveryServiceUpdatedEvent():
-        final host = service.hostAddress ?? service.hostname;
-        if (host == null || host.isEmpty) return;
+        final host = _normalizeHost(service.hostAddress ?? service.hostname);
+        if (host == null) return;
         _discoveredServers[_serverKey(service.name, service.port)] =
             DiscoveredServer(
               name: service.name,
@@ -531,11 +540,24 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   }
 
   Future<void> _resolveService(BonsoirService service) async {
+    final resolver = _discovery?.serviceResolver;
+    if (resolver == null) return;
     try {
-      _discovery?.serviceResolver.resolveService(service);
+      await service.resolve(resolver);
     } catch (_) {
       // Platform without a resolver: fall back to manual IP entry.
     }
+  }
+
+  /// Prefers the resolved IP address over the mDNS hostname and strips a
+  /// trailing dot (`mac.local.` -> `mac.local`) so `WebSocket.connect` and
+  /// DNS resolution behave consistently.
+  String? _normalizeHost(String? host) {
+    if (host == null || host.isEmpty) return null;
+    final normalized = host.endsWith('.')
+        ? host.substring(0, host.length - 1)
+        : host;
+    return normalized.isEmpty ? null : normalized;
   }
 
   String _serverKey(String name, int port) => '$name#$port';
@@ -771,10 +793,13 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
         }
       case NetworkMessageType.liveSongChanged:
         final songId = message.payload['songId'] as String?;
+        // A new song starts at the first slide: drop any stale slide index
+        // from the previous song.
         _applyLiveUpdate(
-          (current) => current.copyWith(liveSongId: songId, liveSlideIndex: null),
-          songId: songId,
-          slideIndex: null,
+          (current) => current.copyWith(
+            liveSongId: songId,
+            clearLiveSlideIndex: true,
+          ),
         );
       case NetworkMessageType.liveSlideChanged:
         final songId = message.payload['songId'] as String?;
@@ -788,37 +813,21 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
             liveSongId: songId ?? current.liveSongId,
             liveSlideIndex: slideIndex,
           ),
-          songId: state.value?.liveSongId,
-          slideIndex: slideIndex,
         );
       case NetworkMessageType.syncPayload:
         unawaitedGuarded(_handleSyncPayload(message));
     }
   }
 
-  /// Stores the live position in the client status and (when live following
-  /// is on) emits the navigation event handled by the navigator listener.
-  void _applyLiveUpdate(
-    ClientStatus Function(ClientStatus) update, {
-    required String? songId,
-    required int? slideIndex,
-  }) {
+  /// Stores the live position in the client status. The global listener in
+  /// the app root (main.dart) reacts to the emitted [ClientStatus] and drives
+  /// navigation / slide following.
+  void _applyLiveUpdate(ClientStatus Function(ClientStatus) update) {
     final current = state.value;
     if (current != null) {
       state = AsyncValue.data(update(current));
     }
-    if (songId == null) return;
-    final status = state.value;
-    if (status == null || !status.isConnected || !status.followLive) return;
-    _onLiveSongChanged?.call(songId);
-    if (slideIndex != null) _onLiveSlideChanged?.call(songId, slideIndex);
   }
-
-  /// Invoked when a live song message arrives while live following is on.
-  void Function(String songId)? _onLiveSongChanged;
-
-  /// Invoked when a live slide message arrives while live following is on.
-  void Function(String songId, int slideIndex)? _onLiveSlideChanged;
 
   /// Decodes the master's database snapshot and completes the future waited
   /// on by [syncDatabaseNow].
