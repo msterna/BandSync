@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:bonsoir/bonsoir.dart';
@@ -205,14 +206,8 @@ Future<List<String>> _collectLocalIpv4Addresses() async {
   return addresses;
 }
 
-
 /// Progress of the two-way database sync with the master.
-enum SyncState {
-  idle,
-  inProgress,
-  success,
-  error,
-}
+enum SyncState { idle, inProgress, success, error }
 
 // ---------------------------------------------------------------------------
 // Mode (persisted in SharedPreferences)
@@ -261,9 +256,8 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
     // Answer `sync_request` messages with a full database snapshot built
     // from the local Drift database.
     _service.configureSync(
-      builder: () async => DatabaseSyncService(
-        ref.read(appDatabaseProvider),
-      ).buildSnapshot(),
+      builder: () async =>
+          DatabaseSyncService(ref.read(appDatabaseProvider)).buildSnapshot(),
     );
     ref.onDispose(() async {
       await _stopBroadcast();
@@ -353,9 +347,8 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
   /// merge it into their own databases.
   Future<void> requestMasterSync() async {
     if (!_service.isRunning) return;
-    final snapshot = await DatabaseSyncService(
-      ref.read(appDatabaseProvider),
-    ).buildSnapshot();
+    final snapshot = await DatabaseSyncService(ref.read(appDatabaseProvider))
+        .buildSnapshot();
     _service.broadcastSyncPayload(snapshot);
   }
 
@@ -523,14 +516,16 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
         unawaitedGuarded(_resolveService(service));
       case BonsoirDiscoveryServiceResolvedEvent():
       case BonsoirDiscoveryServiceUpdatedEvent():
-        final host = _normalizeHost(service.hostAddress ?? service.hostname);
+        final host = _preferredHost(service);
         if (host == null) return;
-        _discoveredServers[_serverKey(service.name, service.port)] =
-            DiscoveredServer(
-              name: service.name,
-              host: host,
-              port: service.port,
-            );
+        _discoveredServers[_serverKey(
+          service.name,
+          service.port,
+        )] = DiscoveredServer(
+          name: service.name,
+          host: host,
+          port: service.port,
+        );
       case BonsoirDiscoveryServiceLostEvent():
         _discoveredServers.remove(_serverKey(service.name, service.port));
       default:
@@ -549,9 +544,24 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     }
   }
 
-  /// Prefers the resolved IP address over the mDNS hostname and strips a
-  /// trailing dot (`mac.local.` -> `mac.local`) so `WebSocket.connect` and
-  /// DNS resolution behave consistently.
+  /// Picks the most connectable host of a resolved service: an IPv4 address
+  /// (no ':') from the resolved list first, then the mDNS hostname (e.g.
+  /// `Mac-Studio.local`). Link-local IPv6 addresses (`fe80::...%en0`) are
+  /// skipped — they cannot be turned into a valid WebSocket URI.
+  String? _preferredHost(BonsoirService service) {
+    final addresses = <String>[...service.hostAddresses, ?service.hostAddress];
+    for (final address in addresses) {
+      if (address.contains(':')) continue;
+      final normalized = _normalizeHost(address);
+      if (normalized != null) return normalized;
+    }
+    final hostname = _normalizeHost(service.hostname);
+    if (hostname != null && !hostname.contains(':')) return hostname;
+    return null;
+  }
+
+  /// Strips a trailing dot (`mac.local.` -> `mac.local`) so `WebSocket.connect`
+  /// and DNS resolution behave consistently.
   String? _normalizeHost(String? host) {
     if (host == null || host.isEmpty) return null;
     final normalized = host.endsWith('.')
@@ -624,11 +634,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
         deviceName: profile?.name ?? 'BandSync klient',
         role: profile?.role ?? '?',
       );
-      await _applyAuthResponse(
-        response,
-        host: _host!,
-        port: _port!,
-      );
+      await _applyAuthResponse(response, host: _host!, port: _port!);
     } catch (error) {
       _errorMessage = 'Autoryzacja nie powiodła się: $error';
       _state = ClientConnectionState.error;
@@ -705,8 +711,6 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     return state.value?.liveSlideIndex;
   }
 
-
-
   /// Runs a two-way database sync: sends `sync_request`, merges the master's
   /// `sync_payload` snapshot into the local database and records unresolved
   /// conflicts in [syncConflictsProvider].
@@ -720,9 +724,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       final completer = Completer<SyncSnapshot>();
       _pendingSyncResponse = completer;
       _pendingSyncRequest = true;
-      _service.send(
-        const NetworkMessage(type: NetworkMessageType.syncRequest),
-      );
+      _service.send(const NetworkMessage(type: NetworkMessageType.syncRequest));
       final result = await completer.future.timeout(
         const Duration(seconds: 20),
         onTimeout: () => throw TimeoutException('Serwer nie wysłał danych'),
@@ -796,10 +798,8 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
         // A new song starts at the first slide: drop any stale slide index
         // from the previous song.
         _applyLiveUpdate(
-          (current) => current.copyWith(
-            liveSongId: songId,
-            clearLiveSlideIndex: true,
-          ),
+          (current) =>
+              current.copyWith(liveSongId: songId, clearLiveSlideIndex: true),
         );
       case NetworkMessageType.liveSlideChanged:
         final songId = message.payload['songId'] as String?;
@@ -844,9 +844,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       return;
     }
     try {
-      pending.complete(
-        SyncSnapshot.fromJson(Map<String, dynamic>.from(data)),
-      );
+      pending.complete(SyncSnapshot.fromJson(Map<String, dynamic>.from(data)));
     } catch (error) {
       pending.completeError(error);
     }
@@ -874,6 +872,21 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       _serverName = serverName ?? _serverName;
       _errorMessage = null;
       _emit();
+      // Connected: stop the mDNS scan so the UI no longer shows a search
+      // spinner. The user can restart it with "Skanuj ponownie".
+      unawaitedGuarded(stopDiscovery());
+      // Remember this master (name, IP, port) for one-tap reconnects.
+      unawaitedGuarded(
+        ref
+            .read(savedServersProvider.notifier)
+            .remember(
+              SavedServer(
+                name: serverName ?? _serverName ?? host,
+                host: host,
+                port: port,
+              ),
+            ),
+      );
       // Two-way database sync starts automatically right after a successful
       // authentication.
       unawaitedGuarded(syncDatabaseNow());
@@ -942,6 +955,98 @@ class SyncConflictsNotifier extends Notifier<List<SyncConflict>> {
 final syncConflictsProvider =
     NotifierProvider<SyncConflictsNotifier, List<SyncConflict>>(
       SyncConflictsNotifier.new,
+    );
+
+// ---------------------------------------------------------------------------
+// Saved server configurations (history / favorites)
+// ---------------------------------------------------------------------------
+
+/// A master server connection saved for quick reconnects (handy when
+/// switching between routers with static IPs).
+class SavedServer {
+  const SavedServer({
+    required this.name,
+    required this.host,
+    required this.port,
+  });
+
+  final String name;
+  final String host;
+  final int port;
+
+  String get endpoint => '$host:$port';
+
+  Map<String, String> toJson() => {'name': name, 'host': host, 'port': '$port'};
+
+  /// Decodes a persisted JSON entry; returns `null` when malformed.
+  static SavedServer? tryFromJson(String raw) {
+    try {
+      final json = jsonDecode(raw);
+      if (json is! Map) return null;
+      final host = json['host'];
+      final port = int.tryParse('${json['port']}');
+      if (host is! String || host.isEmpty || port == null) return null;
+      final name = json['name'];
+      return SavedServer(
+        name: name is String && name.isNotEmpty ? name : host,
+        host: host,
+        port: port,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// Keeps the list of master server configurations the user connected to,
+/// persisted in SharedPreferences as a JSON list. The most recently used
+/// entry is always first.
+class SavedServersNotifier extends AsyncNotifier<List<SavedServer>> {
+  static const String _prefsKey = 'saved_servers';
+
+  @override
+  Future<List<SavedServer>> build() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getStringList(_prefsKey) ?? const [];
+    return raw.map(SavedServer.tryFromJson).whereType<SavedServer>().toList();
+  }
+
+  Future<void> _persist(List<SavedServer> servers) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+      _prefsKey,
+      servers.map((server) => jsonEncode(server.toJson())).toList(),
+    );
+  }
+
+  /// Adds [server] to the top of the list, or moves the existing entry with
+  /// the same host:port to the top when it is already saved.
+  Future<void> remember(SavedServer server) async {
+    final current = state.value ?? const <SavedServer>[];
+    final updated = [
+      server,
+      ...current.where(
+        (item) => !(item.host == server.host && item.port == server.port),
+      ),
+    ];
+    state = AsyncValue.data(updated);
+    await _persist(updated);
+  }
+
+  /// Removes the saved configuration at [endpoint] (`host:port`).
+  Future<void> forget({required String host, required int port}) async {
+    final current = state.value ?? const <SavedServer>[];
+    final updated = current
+        .where((item) => !(item.host == host && item.port == port))
+        .toList();
+    state = AsyncValue.data(updated);
+    await _persist(updated);
+  }
+}
+
+final savedServersProvider =
+    AsyncNotifierProvider<SavedServersNotifier, List<SavedServer>>(
+      SavedServersNotifier.new,
     );
 
 // ---------------------------------------------------------------------------

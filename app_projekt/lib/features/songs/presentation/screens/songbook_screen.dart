@@ -29,6 +29,20 @@ class SongbookScreen extends ConsumerStatefulWidget {
 class _SongbookScreenState extends ConsumerState<SongbookScreen> {
   final ScrollController _scrollController = ScrollController();
   final Map<String, GlobalKey> _sectionKeys = {};
+  final GlobalKey _tagsSectionKey = GlobalKey(debugLabel: 'section-tags');
+
+  /// Whether the top banner (search field + letter grid) is expanded.
+  bool _headerVisible = true;
+
+  /// Local Y of the pointer when a pull-down gesture started, used to
+  /// re-show the collapsed banner by dragging down from the top edge.
+  double? _pullStartDy;
+
+  /// Height of the top zone whose downward drag re-opens the banner.
+  static const double _topPullZone = 36.0;
+
+  /// Travel distance (px) of the downward drag that re-opens the banner.
+  static const double _pullThreshold = 48.0;
 
   @override
   void dispose() {
@@ -47,8 +61,14 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
   }
 
   /// Scrolls the song list to the first section starting with [letter].
+  /// The special letter `#` jumps to the tags section at the very bottom.
   void _scrollToLetter(String letter) {
-    final context = _sectionKeys['main-$letter']?.currentContext ??
+    if (letter == '#') {
+      _scrollToTags();
+      return;
+    }
+    final context =
+        _sectionKeys['main-$letter']?.currentContext ??
         _sectionKeys['lyrics-$letter']?.currentContext;
     if (context == null) return;
 
@@ -58,6 +78,47 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeOut,
     );
+  }
+
+  /// Scrolls to the tags section at the bottom of the list; falls back to
+  /// the end of the list when the section is not rendered (no tags).
+  void _scrollToTags() {
+    final context = _tagsSectionKey.currentContext;
+    if (context != null) {
+      Scrollable.ensureVisible(
+        context,
+        alignment: 0.0,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      );
+      return;
+    }
+    if (_scrollController.hasClients) {
+      _scrollController.animateTo(
+        _scrollController.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  /// Local Y coordinate of [position] inside the render box of [context],
+  /// or `null` when the layout has no box yet.
+  double? _localDy(BuildContext context, Offset position) {
+    final renderObject = context.findRenderObject();
+    if (renderObject is! RenderBox) return null;
+    return renderObject.globalToLocal(position).dy;
+  }
+
+  /// Re-opens the collapsed top banner when a drag that started near the
+  /// top edge travels far enough downwards.
+  void _handlePullMove(BuildContext context, Offset position) {
+    final start = _pullStartDy;
+    if (start == null || start >= _topPullZone) return;
+    final current = _localDy(context, position);
+    if (current == null || current - start < _pullThreshold) return;
+    _pullStartDy = null;
+    setState(() => _headerVisible = true);
   }
 
   /// Groups [songs] by the first letter of the title ('#' for empty titles).
@@ -84,10 +145,7 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
     final results = resultsAsync.value;
     final titleGroups = _groupByLetter(results?.titleMatches ?? const []);
     final lyricsGroups = _groupByLetter(results?.lyricsMatches ?? const []);
-    final activeLetters = <String>{
-      ...titleGroups.keys,
-      ...lyricsGroups.keys,
-    };
+    final activeLetters = <String>{...titleGroups.keys, ...lyricsGroups.keys};
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -98,39 +156,94 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
         Expanded(
           child: Column(
             children: [
-              const SongSearchBar(),
-              Padding(
-                padding: const EdgeInsets.all(8.0),
-                child: LetterGrid(
-                  activeLetters: activeLetters,
-                  onLetterTap: _scrollToLetter,
+              if (_headerVisible) ...[
+                SongSearchBar(
+                  onHideRequested: () => setState(() => _headerVisible = false),
                 ),
-              ),
+                Padding(
+                  padding: const EdgeInsets.all(8.0),
+                  child: LetterGrid(
+                    activeLetters: activeLetters,
+                    onLetterTap: _scrollToLetter,
+                  ),
+                ),
+              ],
               Expanded(
-                child: CustomScrollView(
-                  controller: _scrollController,
-                  slivers: [
-                    SliverToBoxAdapter(child: _buildRecentlyOpened(recentlyAsync)),
-                    SliverToBoxAdapter(
-                      child: resultsAsync.when(
-                        loading: () => const Padding(
-                          padding: EdgeInsets.all(48.0),
-                          child: Center(child: CircularProgressIndicator()),
-                        ),
-                        error: (error, stack) => Padding(
-                          padding: const EdgeInsets.all(24.0),
-                          child: Center(child: Text('Błąd: $error')),
-                        ),
-                        data: (results) => Padding(
-                          padding: const EdgeInsets.only(bottom: 16.0),
-                          child: _buildResults(query, results, titleGroups, lyricsGroups),
+                // While the banner is collapsed, a downward drag started at
+                // the very top edge of the list re-opens it (Listener is
+                // pass-through, so normal scrolling is unaffected).
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: Builder(
+                        builder: (listContext) => Listener(
+                          onPointerDown: (event) =>
+                              _pullStartDy = _headerVisible
+                              ? null
+                              : _localDy(listContext, event.position),
+                          onPointerMove: (event) =>
+                              _handlePullMove(listContext, event.position),
+                          onPointerUp: (_) => _pullStartDy = null,
+                          onPointerCancel: (_) => _pullStartDy = null,
+                          child: CustomScrollView(
+                            controller: _scrollController,
+                            slivers: [
+                              SliverToBoxAdapter(
+                                child: _buildRecentlyOpened(recentlyAsync),
+                              ),
+                              SliverToBoxAdapter(
+                                child: resultsAsync.when(
+                                  loading: () => const Padding(
+                                    padding: EdgeInsets.all(48.0),
+                                    child: Center(
+                                      child: CircularProgressIndicator(),
+                                    ),
+                                  ),
+                                  error: (error, stack) => Padding(
+                                    padding: const EdgeInsets.all(24.0),
+                                    child: Center(child: Text('Błąd: $error')),
+                                  ),
+                                  data: (results) => Padding(
+                                    padding: const EdgeInsets.only(
+                                      bottom: 16.0,
+                                    ),
+                                    child: _buildResults(
+                                      query,
+                                      results,
+                                      titleGroups,
+                                      lyricsGroups,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              // Tags live at the very bottom of the list, below
+                              // all songs, so song titles start right under the
+                              // letter grid.
+                              SliverToBoxAdapter(
+                                child: _buildTagsSection(tagsAsync),
+                              ),
+                              const SliverToBoxAdapter(
+                                child: SizedBox(height: 32.0),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                    // Tags live at the very bottom of the list, below all
-                    // songs, so song titles start right under the letter grid.
-                    SliverToBoxAdapter(child: _buildTagsSection(tagsAsync)),
-                    const SliverToBoxAdapter(child: SizedBox(height: 32.0)),
+                    // Discreet restore button while the banner is collapsed:
+                    // tapping it brings the search bar and letter grid back.
+                    if (!_headerVisible)
+                      Positioned(
+                        top: 0.0,
+                        left: 0.0,
+                        child: IconButton(
+                          tooltip: 'Pokaż wyszukiwarkę i litery',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.visibility, size: 18),
+                          onPressed: () =>
+                              setState(() => _headerVisible = true),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -168,7 +281,11 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
       return Padding(
         padding: const EdgeInsets.all(32.0),
         child: Center(
-          child: Text(isSearching ? 'Brak wyników wyszukiwania' : 'Spis treści jest pusty'),
+          child: Text(
+            isSearching
+                ? 'Brak wyników wyszukiwania'
+                : 'Spis treści jest pusty',
+          ),
         ),
       );
     }
@@ -233,7 +350,8 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
                 ? results.tagMatchesBySongId[song.id]
                 : null,
             altTitleMatch:
-                isSearchingTagMatch && results.altTitleMatchIds.contains(song.id),
+                isSearchingTagMatch &&
+                results.altTitleMatchIds.contains(song.id),
           ),
       ],
     ];
@@ -306,9 +424,10 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 0.0),
-              child: Text(
+            Padding(
+              key: _tagsSectionKey,
+              padding: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 0.0),
+              child: const Text(
                 'Tagi',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
@@ -325,7 +444,9 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
                     // Tapping a tag searches the song list for it.
                     child: FilterChip(
                       label: Text(tags[index]),
-                      selected: query.trim().toLowerCase() == tags[index].toLowerCase(),
+                      selected:
+                          query.trim().toLowerCase() ==
+                          tags[index].toLowerCase(),
                       onSelected: (selected) => ref
                           .read(searchQueryProvider.notifier)
                           .setQuery(selected ? tags[index] : ''),

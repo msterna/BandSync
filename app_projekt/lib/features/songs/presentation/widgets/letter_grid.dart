@@ -16,9 +16,34 @@ class LetterGrid extends StatelessWidget {
     required this.onLetterTap,
   });
 
-  static const List<String> letters =
-      ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'Ł', 'M',
-       'N', 'O', 'P', 'R', 'S', 'Ś', 'T', 'U', 'W', 'V', 'Z'];
+  static const List<String> letters = [
+    'A',
+    'B',
+    'C',
+    'D',
+    'E',
+    'F',
+    'G',
+    'H',
+    'I',
+    'J',
+    'K',
+    'L',
+    'Ł',
+    'M',
+    'N',
+    'O',
+    'P',
+    'R',
+    'S',
+    'Ś',
+    'T',
+    'U',
+    'W',
+    'V',
+    'Z',
+    '#',
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -31,7 +56,8 @@ class LetterGrid extends StatelessWidget {
         for (final letter in letters)
           _LetterTile(
             letter: letter,
-            isActive: activeLetters.contains(letter),
+            // '#' always jumps to the tags section, even with no songs.
+            isActive: letter == '#' || activeLetters.contains(letter),
             containerColor: scheme.primaryContainer,
             activeColor: scheme.onPrimaryContainer,
             inactiveColor: scheme.outline,

@@ -27,9 +27,34 @@ class AlphabetBar extends StatefulWidget {
     required this.onLetterTap,
   });
 
-  static const List<String> letters =
-      ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'Ł', 'M',
-       'N', 'O', 'P', 'R', 'S', 'Ś', 'T', 'U', 'W', 'V', 'Z'];
+  static const List<String> letters = [
+    'A',
+    'B',
+    'C',
+    'D',
+    'E',
+    'F',
+    'G',
+    'H',
+    'I',
+    'J',
+    'K',
+    'L',
+    'Ł',
+    'M',
+    'N',
+    'O',
+    'P',
+    'R',
+    'S',
+    'Ś',
+    'T',
+    'U',
+    'W',
+    'V',
+    'Z',
+    '#',
+  ];
 
   @override
   State<AlphabetBar> createState() => _AlphabetBarState();
@@ -108,8 +133,10 @@ class _AlphabetBarState extends State<AlphabetBar> {
                     final renderObject = barContext.findRenderObject();
                     if (renderObject is! RenderBox) return;
                     final local = renderObject.globalToLocal(event.position);
-                    final index =
-                        _indexAtY(y: local.dy, totalHeight: totalHeight);
+                    final index = _indexAtY(
+                      y: local.dy,
+                      totalHeight: totalHeight,
+                    );
                     if (index != _hoveredIndex) {
                       setState(() => _hoveredIndex = index);
                     }
@@ -120,7 +147,10 @@ class _AlphabetBarState extends State<AlphabetBar> {
                     setState(() => _hoveredIndex = null);
                     if (index == null) return;
                     final letter = AlphabetBar.letters[index];
-                    if (widget.activeLetters.contains(letter)) {
+                    // '#' always jumps to the tags section; other letters
+                    // only when they have at least one song.
+                    if (letter == '#' ||
+                        widget.activeLetters.contains(letter)) {
                       widget.onLetterTap(letter);
                     }
                   }
@@ -224,10 +254,7 @@ class _AlphabetBarState extends State<AlphabetBar> {
       decoration: BoxDecoration(
         color: const Color(0xF21C1C1E),
         borderRadius: BorderRadius.circular(10.0),
-        border: Border.all(
-          color: const Color(0x66FFFFFF),
-          width: 1.0,
-        ),
+        border: Border.all(color: const Color(0x66FFFFFF), width: 1.0),
         boxShadow: const [
           BoxShadow(
             color: Color(0x66000000),

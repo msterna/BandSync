@@ -46,7 +46,14 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
       _wakelockEnabled = true;
       await WakelockPlus.enable();
     });
-    _publishLiveSongIfNeeded();
+    // Publishing modifies the master provider, which Riverpod rejects
+    // ("Tried to modify a provider while the widget tree was building") when
+    // triggered synchronously from initState; defer it to a post-frame
+    // callback so the first build completes first.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _publishLiveSongIfNeeded();
+    });
   }
 
   /// Master side of live control: opening a song on the device hosting the
@@ -55,9 +62,7 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
     if (!(ref.read(masterServerProvider).value?.isRunning ?? false)) return;
     if (_lastPublishedLiveSongId == widget.songId) return;
     _lastPublishedLiveSongId = widget.songId;
-    ref
-        .read(masterServerProvider.notifier)
-        .publishLiveSong(widget.songId);
+    ref.read(masterServerProvider.notifier).publishLiveSong(widget.songId);
   }
 
   @override

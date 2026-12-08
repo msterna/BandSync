@@ -96,21 +96,35 @@ class LyricsText extends ConsumerWidget {
     );
   }
 
-  /// Finds the largest font size (14–96) whose rendered block fits both the
-  /// available width and height (binary search with [TextPainter]).
+  /// Finds the largest font size (12–96) that renders the whole block inside
+  /// the available width and height (binary search with [TextPainter]).
+  ///
+  /// A size is accepted only when BOTH hold:
+  ///  * the widest single line measured without any width limit
+  ///    (`maxWidth: double.infinity`) fits [maxWidth], so no line is forced
+  ///    to wrap into a shorter-but-taller shape, and
+  ///  * the full multi-line block laid out at [maxWidth] has
+  ///    `textPainter.height <= maxHeight`.
   static double _autoFit(String text, double maxWidth, double maxHeight) {
     bool fits(double size) {
-      final painter = TextPainter(
-        text: TextSpan(
-          text: text,
-          style: TextStyle(fontSize: size, height: 1.35),
-        ),
+      final style = TextStyle(fontSize: size, height: 1.35);
+
+      // Natural width of the longest single line: no wrapping, no width cap.
+      final natural = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: double.infinity);
+      if (natural.width > maxWidth) return false;
+
+      // Total height of the wrapped multi-line block at the available width.
+      final block = TextPainter(
+        text: TextSpan(text: text, style: style),
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: maxWidth);
-      return painter.height <= maxHeight && painter.width <= maxWidth;
+      return block.height <= maxHeight;
     }
 
-    const double minSize = 14;
+    const double minSize = 12;
     const double maxSize = 96;
     if (fits(maxSize)) return maxSize;
     if (!fits(minSize)) return minSize;

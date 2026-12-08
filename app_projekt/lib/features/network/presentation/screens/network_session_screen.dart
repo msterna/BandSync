@@ -65,10 +65,7 @@ class _NetworkSessionScreenState extends ConsumerState<NetworkSessionScreen> {
     try {
       await ref
           .read(masterServerProvider.notifier)
-          .start(
-            password: password,
-            sessionName: _sessionNameController.text,
-          );
+          .start(password: password, sessionName: _sessionNameController.text);
     } catch (_) {
       // The error is rendered in the master section via AsyncError.
     }
@@ -84,9 +81,7 @@ class _NetworkSessionScreenState extends ConsumerState<NetworkSessionScreen> {
           controller: controller,
           autofocus: true,
           obscureText: true,
-          decoration: const InputDecoration(
-            labelText: 'Hasło sesji мастера',
-          ),
+          decoration: const InputDecoration(labelText: 'Hasło sesji мастера'),
           onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
         ),
         actions: [
@@ -95,8 +90,7 @@ class _NetworkSessionScreenState extends ConsumerState<NetworkSessionScreen> {
             child: const Text('Anuluj'),
           ),
           FilledButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(controller.text),
+            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
             child: const Text('Połącz'),
           ),
         ],
@@ -156,8 +150,7 @@ class _NetworkSessionScreenState extends ConsumerState<NetworkSessionScreen> {
               ),
             ],
             selected: {mode},
-            onSelectionChanged: (selection) =>
-                _onModeSelected(selection.first),
+            onSelectionChanged: (selection) => _onModeSelected(selection.first),
           ),
           const SizedBox(height: 24.0),
           switch (mode) {
@@ -166,9 +159,7 @@ class _NetworkSessionScreenState extends ConsumerState<NetworkSessionScreen> {
               sessionNameController: _sessionNameController,
               passwordController: _masterPasswordController,
               onStart: _startMasterServer,
-              onStop: () => ref
-                  .read(masterServerProvider.notifier)
-                  .stop(),
+              onStop: () => ref.read(masterServerProvider.notifier).stop(),
             ),
             NetworkMode.client => _ClientModeSection(
               hostController: _hostController,
@@ -237,9 +228,7 @@ class _MasterModeSection extends ConsumerWidget {
               children: [
                 TextField(
                   controller: sessionNameController,
-                  decoration: const InputDecoration(
-                    labelText: 'Nazwa sesji',
-                  ),
+                  decoration: const InputDecoration(labelText: 'Nazwa sesji'),
                 ),
                 const SizedBox(height: 12.0),
                 TextField(
@@ -264,14 +253,11 @@ class _MasterModeSection extends ConsumerWidget {
                       status.isRunning ? Icons.stop : Icons.play_arrow,
                     ),
                     label: Text(
-                      status.isRunning
-                          ? 'Zatrzymaj serwer'
-                          : 'Uruchom serwer',
+                      status.isRunning ? 'Zatrzymaj serwer' : 'Uruchom serwer',
                     ),
                   ),
-                  loading: () => const Center(
-                    child: CircularProgressIndicator(),
-                  ),
+                  loading: () =>
+                      const Center(child: CircularProgressIndicator()),
                   error: (error, stack) => Column(
                     children: [
                       Text(
@@ -329,7 +315,9 @@ class _MasterRunningCard extends ConsumerWidget {
           ListTile(
             dense: true,
             leading: Icon(
-              status.mdnsActive ? Icons.broadcast_on_home : Icons.portable_wifi_off,
+              status.mdnsActive
+                  ? Icons.broadcast_on_home
+                  : Icons.portable_wifi_off,
               color: status.mdnsActive
                   ? const Color(0xFF66BB6A)
                   : const Color(0xFFFFB74D),
@@ -365,9 +353,8 @@ class _MasterRunningCard extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(16.0, 4.0, 16.0, 8.0),
             child: FilledButton.tonalIcon(
-              onPressed: () => ref
-                  .read(masterServerProvider.notifier)
-                  .requestMasterSync(),
+              onPressed: () =>
+                  ref.read(masterServerProvider.notifier).requestMasterSync(),
               icon: const Icon(Icons.sync),
               label: const Text('Synchronizuj bazę teraz'),
             ),
@@ -498,14 +485,16 @@ class _ClientModeSection extends ConsumerWidget {
                           : 'Połącz',
                     ),
                   ),
-                  loading: () => const Center(
-                    child: CircularProgressIndicator(),
-                  ),
+                  loading: () =>
+                      const Center(child: CircularProgressIndicator()),
                 ),
               ],
             ),
           ),
         ),
+        const SizedBox(height: 16.0),
+        // Saved master configurations: one tap reconnects.
+        const _SavedServersCard(),
         const SizedBox(height: 16.0),
         // Connection status.
         clientAsync.maybeWhen(
@@ -545,9 +534,8 @@ class _ClientModeSection extends ConsumerWidget {
         status.state == ClientConnectionState.error &&
         status.errorMessage != null) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(status.errorMessage!)),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(status.errorMessage!)));
     }
   }
 }
@@ -739,6 +727,63 @@ class _MasterLiveRow extends ConsumerWidget {
   }
 }
 
+/// Card of saved master configurations (history): one tap reconnects to the
+/// server, the trash icon removes a single entry.
+class _SavedServersCard extends ConsumerWidget {
+  const _SavedServersCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final serversAsync = ref.watch(savedServersProvider);
+
+    return serversAsync.maybeWhen(
+      orElse: () => const SizedBox.shrink(),
+      data: (servers) {
+        if (servers.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Zapisane serwery',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8.0),
+            Card(
+              margin: EdgeInsets.zero,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final server in servers)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.history),
+                      title: Text(server.name),
+                      subtitle: Text(server.endpoint),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.delete_outline),
+                        tooltip: 'Usuń zapisany adres',
+                        onPressed: () => ref
+                            .read(savedServersProvider.notifier)
+                            .forget(host: server.host, port: server.port),
+                      ),
+                      onTap: () => ref
+                          .read(clientConnectionProvider.notifier)
+                          .connectToServer(
+                            host: server.host,
+                            port: server.port,
+                            serverName: server.name,
+                          ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 /// List of servers discovered through mDNS; tapping one connects to it.
 class _DiscoveredServersCard extends ConsumerWidget {
   const _DiscoveredServersCard({required this.status});
@@ -748,13 +793,38 @@ class _DiscoveredServersCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (!status.discoveryActive) {
+      // While connected the scan is stopped on purpose, so the UI does not
+      // suggest that searching is still in progress.
+      final connected = status.isConnected;
       return Card(
         margin: EdgeInsets.zero,
-        child: ListTile(
-          leading: const Icon(Icons.search_off),
-          title: const Text('Skanowanie nieaktywne'),
-          subtitle: const Text(
-            'Przełącz tryb na Klient lub użyj ręcznego adresu IP:port.',
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16.0, 12.0, 16.0, 12.0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.search_off),
+                  const SizedBox(width: 12.0),
+                  Expanded(
+                    child: Text(
+                      connected
+                          ? 'Połączono — skanowanie zatrzymane'
+                          : 'Skanowanie nieaktywne',
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8.0),
+              OutlinedButton.icon(
+                onPressed: () => ref
+                    .read(clientConnectionProvider.notifier)
+                    .startDiscovery(),
+                icon: const Icon(Icons.search),
+                label: const Text('Skanuj ponownie'),
+              ),
+            ],
           ),
         ),
       );

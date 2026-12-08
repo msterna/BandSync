@@ -24,7 +24,7 @@ class ClientConnectionService {
     required void Function() onDisconnected,
   }) async {
     await disconnect();
-    final uri = Uri.parse('ws://$host:$port/');
+    final uri = Uri.parse('ws://${sanitizeHost(host)}:$port/');
     final channel = WebSocketChannel.connect(uri);
     try {
       await channel.ready.timeout(const Duration(seconds: 5));
@@ -48,6 +48,21 @@ class ClientConnectionService {
       },
       cancelOnError: true,
     );
+  }
+
+  /// Makes [host] safe to embed in a WebSocket URI: an IPv6 literal (any
+  /// host containing ':') must be wrapped in square brackets `[...]`, and a
+  /// trailing interface suffix (e.g. `%en0` on link-local addresses) is
+  /// stripped first. Without this, `Uri.parse` throws `FormatException:
+  /// Invalid port` for addresses like `fe80::1%en0`.
+  static String sanitizeHost(String host) {
+    var clean = host;
+    if (clean.contains(':')) {
+      final percent = clean.indexOf('%');
+      if (percent != -1) clean = clean.substring(0, percent);
+      if (!clean.startsWith('[')) clean = '[$clean]';
+    }
+    return clean;
   }
 
   /// Encodes [message] and sends it to the connected master.
