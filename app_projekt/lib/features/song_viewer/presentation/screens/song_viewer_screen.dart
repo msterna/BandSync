@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
@@ -97,6 +98,15 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
               : AppBar(
                   backgroundColor: const Color(0xFF0D0D0D),
                   foregroundColor: const Color(0xFFEDEDED),
+                  // Always-visible back arrow: even when the master forced
+                  // this song open (no route to pop), it returns to /home
+                  // instead of disappearing.
+                  leading: IconButton(
+                    icon: const Icon(Icons.arrow_back),
+                    tooltip: 'Wróć do Śpiewnika',
+                    onPressed: () =>
+                        context.canPop() ? context.pop() : context.go('/home'),
+                  ),
                   title: songAsync.when(
                     data: (song) => Text(song?.title ?? 'Widok piosenki'),
                     loading: () => const Text('Widok piosenki'),

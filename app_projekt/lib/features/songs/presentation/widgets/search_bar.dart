@@ -6,11 +6,7 @@ import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
 /// [searchQueryProvider] so the song list filters instantly. The X button
 /// clears the query and the results.
 class SongSearchBar extends ConsumerStatefulWidget {
-  /// When provided, a small eye icon next to the field collapses the whole
-  /// top banner (search + letter grid) to give the list full height.
-  final VoidCallback? onHideRequested;
-
-  const SongSearchBar({super.key, this.onHideRequested});
+  const SongSearchBar({super.key});
 
   @override
   ConsumerState<SongSearchBar> createState() => _SongSearchBarState();
@@ -59,30 +55,18 @@ class _SongSearchBarState extends ConsumerState<SongSearchBar> {
           hintText: 'Szukaj utworów...',
           prefixIcon: const Icon(Icons.search),
           border: OutlineInputBorder(),
-          suffixIcon: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ValueListenableBuilder<TextEditingValue>(
-                valueListenable: _controller,
-                builder: (context, value, child) {
-                  if (value.text.isNotEmpty) {
-                    return IconButton(
-                      tooltip: 'Wyczyść',
-                      icon: const Icon(Icons.clear),
-                      onPressed: _clear,
-                    );
-                  }
-                  return const SizedBox.shrink();
-                },
-              ),
-              if (widget.onHideRequested != null)
-                IconButton(
-                  tooltip: 'Zwiń pasek wyszukiwania',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.visibility_off, size: 18),
-                  onPressed: widget.onHideRequested,
-                ),
-            ],
+          suffixIcon: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _controller,
+            builder: (context, value, child) {
+              if (value.text.isNotEmpty) {
+                return IconButton(
+                  tooltip: 'Wyczyść',
+                  icon: const Icon(Icons.clear),
+                  onPressed: _clear,
+                );
+              }
+              return const SizedBox.shrink();
+            },
           ),
         ),
       ),

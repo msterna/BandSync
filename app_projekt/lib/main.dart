@@ -31,6 +31,7 @@ class _MyAppState extends ConsumerState<MyApp> {
   // NetworkSessionScreen) so live song/slide following survives navigation
   // back to the songbook.
   String? _lastLiveSongId;
+  int _lastLiveSongEventId = 0;
   String? _lastLiveSlideKey;
 
   final _router = GoRouter(
@@ -168,16 +169,29 @@ class _MyAppState extends ConsumerState<MyApp> {
         !status.isConnected ||
         !status.followLive) {
       _lastLiveSongId = null;
+      _lastLiveSongEventId = 0;
+      _lastLiveSlideKey = null;
       return;
     }
     final songId = status.liveSongId;
     if (songId == null) return;
 
-    if (songId != _lastLiveSongId) {
+    // `live_song_changed` is a one-shot event keyed by [ClientStatus.
+    // liveSongEventId]: only a brand-new event id pulls the client into the
+    // song, so widget rebuilds or `live_slide_changed` updates never drag
+    // the client back after the musician left the song.
+    if (songId != _lastLiveSongId ||
+        status.liveSongEventId != _lastLiveSongEventId) {
       _lastLiveSongId = songId;
+      _lastLiveSongEventId = status.liveSongEventId;
       _lastLiveSlideKey = null;
-      _router.go('/song-viewer/$songId');
+      _openSongLive(songId);
     }
+
+    // Slide updates only apply while this exact song is open on the client.
+    final currentLocation =
+        _router.routerDelegate.currentConfiguration.fullPath;
+    if (currentLocation != '/song-viewer/$songId') return;
 
     final slideIndex = status.liveSlideIndex;
     if (slideIndex == null) return;
@@ -193,6 +207,20 @@ class _MyAppState extends ConsumerState<MyApp> {
           .apply(songId: songId, slideIndex: slideIndex)
           .catchError((_) {}),
     );
+  }
+
+  /// Opens the live song on the client without losing the songbook: pushes
+  /// `/home` -> `/song-viewer/<id>` so the back stack stays intact, or swaps
+  /// the currently open song viewer in place when another one is displayed.
+  void _openSongLive(String songId) {
+    final target = '/song-viewer/$songId';
+    final currentLocation =
+        _router.routerDelegate.currentConfiguration.fullPath;
+    if (currentLocation.startsWith('/song-viewer/')) {
+      _router.pushReplacement(target);
+    } else {
+      _router.push(target);
+    }
   }
 
   /// Master side of live control: when the number of authorized clients

@@ -63,6 +63,7 @@ class ClientStatus {
     this.errorMessage,
     this.liveSongId,
     this.liveSlideIndex,
+    this.liveSongEventId = 0,
     this.followLive = true,
     this.syncState = SyncState.idle,
     this.lastSyncSummary,
@@ -81,6 +82,11 @@ class ClientStatus {
   /// Song currently displayed by the master in live mode.
   final String? liveSongId;
   final int? liveSlideIndex;
+
+  /// Monotonic counter bumped on every `live_song_changed` message. The app
+  /// root treats a song change as a one-shot event keyed by this id, so
+  /// widget rebuilds or slide updates never re-navigate the client.
+  final int liveSongEventId;
 
   /// Whether the client automatically follows the master's live song/slide.
   final bool followLive;
@@ -103,6 +109,7 @@ class ClientStatus {
     String? errorMessage,
     String? liveSongId,
     int? liveSlideIndex,
+    int? liveSongEventId,
     bool? followLive,
     SyncState? syncState,
     String? lastSyncSummary,
@@ -123,6 +130,7 @@ class ClientStatus {
       liveSlideIndex: clearLiveSlideIndex
           ? null
           : (liveSlideIndex ?? this.liveSlideIndex),
+      liveSongEventId: liveSongEventId ?? this.liveSongEventId,
       followLive: followLive ?? this.followLive,
       syncState: syncState ?? this.syncState,
       lastSyncSummary: lastSyncSummary ?? this.lastSyncSummary,
@@ -795,11 +803,16 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
         }
       case NetworkMessageType.liveSongChanged:
         final songId = message.payload['songId'] as String?;
+        if (songId == null) return;
         // A new song starts at the first slide: drop any stale slide index
-        // from the previous song.
+        // from the previous song. Bump the event id so the app root treats
+        // this as a fresh one-shot navigation event.
         _applyLiveUpdate(
-          (current) =>
-              current.copyWith(liveSongId: songId, clearLiveSlideIndex: true),
+          (current) => current.copyWith(
+            liveSongId: songId,
+            liveSongEventId: current.liveSongEventId + 1,
+            clearLiveSlideIndex: true,
+          ),
         );
       case NetworkMessageType.liveSlideChanged:
         final songId = message.payload['songId'] as String?;

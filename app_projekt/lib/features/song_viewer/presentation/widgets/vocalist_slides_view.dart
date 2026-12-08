@@ -170,7 +170,10 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
             height: _bottomBarHeight,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => context.pop(),
+              // Safe exit even when the master force-opened this song: with
+              // nothing to pop, fall back to the songbook at /home.
+              onTap: () =>
+                  context.canPop() ? context.pop() : context.go('/home'),
               child: const SizedBox.expand(),
             ),
           ),

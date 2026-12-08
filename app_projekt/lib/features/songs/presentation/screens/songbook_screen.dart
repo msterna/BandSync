@@ -31,19 +31,6 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
   final Map<String, GlobalKey> _sectionKeys = {};
   final GlobalKey _tagsSectionKey = GlobalKey(debugLabel: 'section-tags');
 
-  /// Whether the top banner (search field + letter grid) is expanded.
-  bool _headerVisible = true;
-
-  /// Local Y of the pointer when a pull-down gesture started, used to
-  /// re-show the collapsed banner by dragging down from the top edge.
-  double? _pullStartDy;
-
-  /// Height of the top zone whose downward drag re-opens the banner.
-  static const double _topPullZone = 36.0;
-
-  /// Travel distance (px) of the downward drag that re-opens the banner.
-  static const double _pullThreshold = 48.0;
-
   @override
   void dispose() {
     _scrollController.dispose();
@@ -102,25 +89,6 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
     }
   }
 
-  /// Local Y coordinate of [position] inside the render box of [context],
-  /// or `null` when the layout has no box yet.
-  double? _localDy(BuildContext context, Offset position) {
-    final renderObject = context.findRenderObject();
-    if (renderObject is! RenderBox) return null;
-    return renderObject.globalToLocal(position).dy;
-  }
-
-  /// Re-opens the collapsed top banner when a drag that started near the
-  /// top edge travels far enough downwards.
-  void _handlePullMove(BuildContext context, Offset position) {
-    final start = _pullStartDy;
-    if (start == null || start >= _topPullZone) return;
-    final current = _localDy(context, position);
-    if (current == null || current - start < _pullThreshold) return;
-    _pullStartDy = null;
-    setState(() => _headerVisible = true);
-  }
-
   /// Groups [songs] by the first letter of the title ('#' for empty titles).
   Map<String, List<SongModel>> _groupByLetter(List<SongModel> songs) {
     final grouped = <String, List<SongModel>>{};
@@ -156,94 +124,57 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
         Expanded(
           child: Column(
             children: [
-              if (_headerVisible) ...[
-                SongSearchBar(
-                  onHideRequested: () => setState(() => _headerVisible = false),
+              // Search bar and letter grid are always visible at the top of
+              // the list; only the HomeScreen app bar collapses now.
+              const SongSearchBar(),
+              Padding(
+                padding: const EdgeInsets.all(8.0),
+                child: LetterGrid(
+                  activeLetters: activeLetters,
+                  onLetterTap: _scrollToLetter,
                 ),
-                Padding(
-                  padding: const EdgeInsets.all(8.0),
-                  child: LetterGrid(
-                    activeLetters: activeLetters,
-                    onLetterTap: _scrollToLetter,
-                  ),
-                ),
-              ],
+              ),
               Expanded(
-                // While the banner is collapsed, a downward drag started at
-                // the very top edge of the list re-opens it (Listener is
-                // pass-through, so normal scrolling is unaffected).
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: Builder(
-                        builder: (listContext) => Listener(
-                          onPointerDown: (event) =>
-                              _pullStartDy = _headerVisible
-                              ? null
-                              : _localDy(listContext, event.position),
-                          onPointerMove: (event) =>
-                              _handlePullMove(listContext, event.position),
-                          onPointerUp: (_) => _pullStartDy = null,
-                          onPointerCancel: (_) => _pullStartDy = null,
-                          child: CustomScrollView(
-                            controller: _scrollController,
-                            slivers: [
-                              SliverToBoxAdapter(
-                                child: _buildRecentlyOpened(recentlyAsync),
-                              ),
-                              SliverToBoxAdapter(
-                                child: resultsAsync.when(
-                                  loading: () => const Padding(
-                                    padding: EdgeInsets.all(48.0),
-                                    child: Center(
-                                      child: CircularProgressIndicator(),
-                                    ),
-                                  ),
-                                  error: (error, stack) => Padding(
-                                    padding: const EdgeInsets.all(24.0),
-                                    child: Center(child: Text('Błąd: $error')),
-                                  ),
-                                  data: (results) => Padding(
-                                    padding: const EdgeInsets.only(
-                                      bottom: 16.0,
-                                    ),
-                                    child: _buildResults(
-                                      query,
-                                      results,
-                                      titleGroups,
-                                      lyricsGroups,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              // Tags live at the very bottom of the list, below
-                              // all songs, so song titles start right under the
-                              // letter grid.
-                              SliverToBoxAdapter(
-                                child: _buildTagsSection(tagsAsync),
-                              ),
-                              const SliverToBoxAdapter(
-                                child: SizedBox(height: 32.0),
-                              ),
-                            ],
+                child: CustomScrollView(
+                  controller: _scrollController,
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: _buildRecentlyOpened(recentlyAsync),
+                    ),
+                    SliverToBoxAdapter(
+                      child: resultsAsync.when(
+                        loading: () => const Padding(
+                          padding: EdgeInsets.all(48.0),
+                          child: Center(
+                            child: CircularProgressIndicator(),
+                          ),
+                        ),
+                        error: (error, stack) => Padding(
+                          padding: const EdgeInsets.all(24.0),
+                          child: Center(child: Text('Błąd: $error')),
+                        ),
+                        data: (results) => Padding(
+                          padding: const EdgeInsets.only(
+                            bottom: 16.0,
+                          ),
+                          child: _buildResults(
+                            query,
+                            results,
+                            titleGroups,
+                            lyricsGroups,
                           ),
                         ),
                       ),
                     ),
-                    // Discreet restore button while the banner is collapsed:
-                    // tapping it brings the search bar and letter grid back.
-                    if (!_headerVisible)
-                      Positioned(
-                        top: 0.0,
-                        left: 0.0,
-                        child: IconButton(
-                          tooltip: 'Pokaż wyszukiwarkę i litery',
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.visibility, size: 18),
-                          onPressed: () =>
-                              setState(() => _headerVisible = true),
-                        ),
-                      ),
+                    // Tags live at the very bottom of the list, below
+                    // all songs, so song titles start right under the
+                    // letter grid.
+                    SliverToBoxAdapter(
+                      child: _buildTagsSection(tagsAsync),
+                    ),
+                    const SliverToBoxAdapter(
+                      child: SizedBox(height: 32.0),
+                    ),
                   ],
                 ),
               ),
