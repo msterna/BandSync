@@ -6,6 +6,8 @@ import 'package:app_projekt/features/musician_profiles/presentation/screens/prof
 import 'package:app_projekt/features/musician_profiles/presentation/screens/home_screen.dart';
 import 'package:app_projekt/features/song_viewer/presentation/screens/song_viewer_screen.dart';
 import 'package:app_projekt/features/import/presentation/screens/import_presentation_screen.dart';
+import 'package:app_projekt/features/network/presentation/screens/network_session_screen.dart';
+import 'package:app_projekt/features/network/presentation/screens/sync_conflict_diff_screen.dart';
 import 'package:app_projekt/features/settings/presentation/screens/settings_screen.dart';
 import 'package:app_projekt/features/song_editor/presentation/screens/song_editor_screen.dart';
 
@@ -34,6 +36,16 @@ class MyApp extends StatelessWidget {
       GoRoute(
         path: '/settings',
         builder: (context, state) => const SettingsScreen(),
+      ),
+      // Network management: solo / master server / client connection.
+      GoRoute(
+        path: '/network',
+        builder: (context, state) => const NetworkSessionScreen(),
+      ),
+      // Sync conflict resolution: side-by-side diff of both song versions.
+      GoRoute(
+        path: '/network/conflicts',
+        builder: (context, state) => const SyncConflictDiffScreen(),
       ),
       GoRoute(path: '/home', builder: (context, state) => const HomeScreen()),
       GoRoute(

@@ -2,8 +2,10 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 
 import 'package:app_projekt/features/song_viewer/presentation/providers/font_size_provider.dart';
+import 'package:app_projekt/features/song_viewer/presentation/providers/live_follow_provider.dart';
 import 'package:app_projekt/features/song_viewer/presentation/stage_edit_gate.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/lyrics_text.dart';
 
@@ -45,6 +47,7 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
   void _goToFirstSlide() {
     if (_currentSlideIndex != 0) {
       setState(() => _currentSlideIndex = 0);
+      _publishSlideIfMaster(0);
       HapticFeedback.selectionClick();
     }
   }
@@ -52,6 +55,7 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
   void _previousSlide() {
     if (_currentSlideIndex > 0) {
       setState(() => _currentSlideIndex--);
+      _publishSlideIfMaster(_currentSlideIndex);
       HapticFeedback.selectionClick();
     }
   }
@@ -59,7 +63,18 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
   void _nextSlide() {
     if (_currentSlideIndex < widget.slides.length - 1) {
       setState(() => _currentSlideIndex++);
+      _publishSlideIfMaster(_currentSlideIndex);
       HapticFeedback.selectionClick();
+    }
+  }
+
+  /// While this device hosts the master server, relay manual slide changes
+  /// to every connected client.
+  void _publishSlideIfMaster(int slideIndex) {
+    if (ref.read(masterServerProvider).value?.isRunning ?? false) {
+      ref
+          .read(masterServerProvider.notifier)
+          .publishLiveSlide(widget.songId, slideIndex);
     }
   }
 
@@ -76,6 +91,19 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
   @override
   Widget build(BuildContext context) {
     final slides = widget.slides;
+
+    // Follow the slide pushed by the master over the network: the request
+    // is already clamped to the slide count by LiveSlideTargetNotifier.
+    final target = ref.watch(liveSlideTargetProvider);
+    if (target != null &&
+        target.songId == widget.songId &&
+        target.slideIndex != _currentSlideIndex) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() => _currentSlideIndex = target.slideIndex);
+        ref.read(liveSlideTargetProvider.notifier).clear();
+      });
+    }
 
     if (slides.isEmpty) {
       return const Center(

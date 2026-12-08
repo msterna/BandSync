@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:app_projekt/core/database/database_provider.dart';
+import 'package:app_projekt/features/musician_profiles/data/providers/musician_note_provider.dart';
 import 'package:app_projekt/features/songs/data/repositories/song_repository.dart';
 import 'package:app_projekt/features/songs/data/models/song_model.dart';
 
@@ -36,6 +37,11 @@ final songDatabaseRevisionProvider = StreamProvider<int>((ref) async* {
 /// after a mutation performed outside the songbook (presentation import,
 /// "delete all songs" in settings). Call it after any bulk database change.
 void invalidateSongbookProviders(WidgetRef ref) {
+  // Family providers created by `watch()` (note previews in the musician
+  // notes view) must be disposed explicitly, otherwise they keep serving
+  // stale rows until the app restarts.
+  ref.invalidate(noteForProfileProvider);
+  ref.invalidate(notesForSongProvider);
   ref.invalidate(allSongsProvider);
   ref.invalidate(songsByTagProvider);
   ref.invalidate(searchedSongsProvider);

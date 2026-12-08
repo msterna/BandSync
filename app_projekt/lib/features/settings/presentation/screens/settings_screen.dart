@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:app_projekt/features/backup/presentation/providers/backup_provider.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
+import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 import 'package:app_projekt/features/settings/data/providers/settings_providers.dart';
 import 'package:app_projekt/features/song_viewer/presentation/providers/font_size_provider.dart';
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
@@ -60,6 +62,104 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 
+  /// Exports the whole database to a user-chosen `.json` backup file.
+  Future<void> _exportBackup(BuildContext context, WidgetRef ref) async {
+    try {
+      final result = await ref
+          .read(backupNotifierProvider.notifier)
+          .exportBackup();
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result == null
+                ? 'Eksport anulowany.'
+                : 'Zapisano ${result.fileName} '
+                      '(${result.songCount} utworów, ${result.noteCount} notatek).',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Eksport nie powiódł się: $error')),
+      );
+    }
+  }
+
+  /// Short status line shown in the network tile: badge first (master/client
+  /// active), otherwise the persisted working mode.
+  String _networkModeSubtitle(WidgetRef ref) {
+    final badge = ref.watch(networkBadgeProvider);
+    if (badge != null) {
+      return 'Aktywny: ${badge.label}';
+    }
+    final mode = ref.watch(networkModeProvider).value;
+    return switch (mode) {
+      NetworkMode.master => 'Wybrany tryb: Master (serwer zatrzymany)',
+      NetworkMode.client => 'Wybrany tryb: Klient',
+      _ => 'Graj solo (offline)',
+    };
+  }
+
+  /// Asks for confirmation, then restores the database from a `.json` backup.
+  Future<void> _importBackup(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Przywrócić kopię zapasową?'),
+        content: const Text(
+          'Rekordy z kopii zapasowej zostaną dodane lub nadpisane w lokalnej '
+          'bazie (utwory, alternatywne tytuły, akordy, tagi, profile i notatki). '
+          'Trwają one równolegle z istniejącymi danymi o tym samym identyfikatorze.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Anuluj'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Przywróć'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      final summary = await ref
+          .read(backupNotifierProvider.notifier)
+          .importBackup();
+      if (!context.mounted) return;
+      if (summary == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Import anulowany.')),
+        );
+        return;
+      }
+      // Refresh every view that reads the restored tables.
+      invalidateSongbookProviders(ref);
+      ref.invalidate(activeMusicianProfileProvider);
+      ref.read(musicianProfilesRevisionProvider.notifier).bump();
+
+      final exportedAt = summary.exportedAt.toLocal().toString().split('.').first;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Przywrócono ${summary.songCount} utworów '
+            '(${summary.noteCount} notatek). Kopia z: $exportedAt',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Import nie powiódł się: $error')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final profileAsync = ref.watch(activeMusicianProfileProvider);
@@ -77,6 +177,22 @@ class SettingsScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.all(16.0),
         children: [
+          Text(
+            'Sieć Wi-Fi i synchronizacja zespołu',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8.0),
+          Card(
+            margin: EdgeInsets.zero,
+            child: ListTile(
+              leading: const Icon(Icons.wifi_tethering),
+              title: const Text('Sieć Wi-Fi i synchronizacja zespołu'),
+              subtitle: Text(_networkModeSubtitle(ref)),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push('/network'),
+            ),
+          ),
+          const SizedBox(height: 24.0),
           Text(
             'Profil muzyka',
             style: Theme.of(context).textTheme.titleMedium,
@@ -221,6 +337,32 @@ class SettingsScreen extends ConsumerWidget {
                   subtitle: const Text('.pptx / .ppsx / .ppm'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => context.push('/import-presentation'),
+                ),
+                const Divider(height: 1.0),
+                ListTile(
+                  leading: const Icon(Icons.upload_outlined),
+                  title: const Text('Eksportuj kopię zapasową (.json)'),
+                  subtitle: const Text(
+                    'Zapisuje całą bazę (utwory, akordy, tagi, profile, notatki) '
+                    'do czytelnego pliku JSON',
+                  ),
+                  trailing: ref.watch(backupNotifierProvider)
+                      ? const SizedBox(
+                          width: 20.0,
+                          height: 20.0,
+                          child: CircularProgressIndicator(strokeWidth: 2.0),
+                        )
+                      : null,
+                  onTap: () => _exportBackup(context, ref),
+                ),
+                const Divider(height: 1.0),
+                ListTile(
+                  leading: const Icon(Icons.download_outlined),
+                  title: const Text('Przywróć z kopii (.json)'),
+                  subtitle: const Text(
+                    'Scaluje lub przywraca rekordy z pliku kopii zapasowej',
+                  ),
+                  onTap: () => _importBackup(context, ref),
                 ),
                 const Divider(height: 1.0),
                 ListTile(

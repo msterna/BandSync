@@ -1,0 +1,964 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:bonsoir/bonsoir.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:app_projekt/core/database/database_provider.dart';
+import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
+import 'package:app_projekt/features/network/data/client_connection_service.dart';
+import 'package:app_projekt/features/network/data/database_sync_service.dart';
+import 'package:app_projekt/features/network/data/master_server_service.dart';
+import 'package:app_projekt/features/network/data/network_message.dart';
+import 'package:app_projekt/features/network/data/network_token_store.dart';
+import 'package:app_projekt/features/network/domain/entities/sync_song_bundle.dart';
+
+/// Working mode selected on the network screen.
+enum NetworkMode {
+  /// Offline: no server, no client.
+  solo,
+
+  /// This device hosts the band session.
+  master,
+
+  /// This device connects to a master session.
+  client,
+}
+
+/// Server discovered through mDNS (or the discovery stream).
+class DiscoveredServer {
+  const DiscoveredServer({
+    required this.name,
+    required this.host,
+    required this.port,
+  });
+
+  final String name;
+  final String host;
+  final int port;
+
+  String get endpoint => '$host:$port';
+}
+
+/// Connection lifecycle of the client.
+enum ClientConnectionState {
+  disconnected,
+  connecting,
+  awaitingPassword,
+  connected,
+  error,
+}
+
+/// Full client status rendered by the network screen.
+class ClientStatus {
+  const ClientStatus({
+    this.discoveryActive = false,
+    this.discoveredServers = const [],
+    this.state = ClientConnectionState.disconnected,
+    this.host,
+    this.port,
+    this.serverName,
+    this.errorMessage,
+    this.liveSongId,
+    this.liveSlideIndex,
+    this.followLive = true,
+    this.syncState = SyncState.idle,
+    this.lastSyncSummary,
+    this.lastSyncAt,
+    this.lastSyncError,
+  });
+
+  final bool discoveryActive;
+  final List<DiscoveredServer> discoveredServers;
+  final ClientConnectionState state;
+  final String? host;
+  final int? port;
+  final String? serverName;
+  final String? errorMessage;
+
+  /// Song currently displayed by the master in live mode.
+  final String? liveSongId;
+  final int? liveSlideIndex;
+
+  /// Whether the client automatically follows the master's live song/slide.
+  final bool followLive;
+
+  /// Progress of the latest two-way database sync.
+  final SyncState syncState;
+  final String? lastSyncSummary;
+  final DateTime? lastSyncAt;
+  final String? lastSyncError;
+
+  bool get isConnected => state == ClientConnectionState.connected;
+
+  ClientStatus copyWith({
+    bool? discoveryActive,
+    List<DiscoveredServer>? discoveredServers,
+    ClientConnectionState? state,
+    String? host,
+    int? port,
+    String? serverName,
+    String? errorMessage,
+    String? liveSongId,
+    int? liveSlideIndex,
+    bool? followLive,
+    SyncState? syncState,
+    String? lastSyncSummary,
+    DateTime? lastSyncAt,
+    String? lastSyncError,
+    bool clearConnection = false,
+  }) {
+    return ClientStatus(
+      discoveryActive: discoveryActive ?? this.discoveryActive,
+      discoveredServers: discoveredServers ?? this.discoveredServers,
+      state: state ?? this.state,
+      host: clearConnection ? null : (host ?? this.host),
+      port: clearConnection ? null : (port ?? this.port),
+      serverName: clearConnection ? null : (serverName ?? this.serverName),
+      errorMessage: errorMessage,
+      liveSongId: liveSongId ?? this.liveSongId,
+      liveSlideIndex: liveSlideIndex ?? this.liveSlideIndex,
+      followLive: followLive ?? this.followLive,
+      syncState: syncState ?? this.syncState,
+      lastSyncSummary: lastSyncSummary ?? this.lastSyncSummary,
+      lastSyncAt: lastSyncAt ?? this.lastSyncAt,
+      lastSyncError: lastSyncError,
+    );
+  }
+}
+
+/// Full master status rendered by the network screen.
+class MasterServerStatus {
+  const MasterServerStatus({
+    this.isRunning = false,
+    this.port,
+    this.localAddresses = const [],
+    this.mdnsActive = false,
+    this.sessionName = 'BandSync Master',
+    this.clients = const [],
+    this.currentSongId,
+    this.currentSlideIndex,
+  });
+
+  final bool isRunning;
+  final int? port;
+  final List<String> localAddresses;
+  final bool mdnsActive;
+  final String sessionName;
+  final List<ConnectedClient> clients;
+  final String? currentSongId;
+  final int? currentSlideIndex;
+
+  int get authorizedClientCount =>
+      clients.where((client) => client.authorized).length;
+}
+
+/// Fire-and-forget helper: swallows async failures of best-effort network
+/// operations (the error state is rendered by the affected notifier).
+void unawaitedGuarded(Future<void> future) {
+  unawaited(future.catchError((_) {}));
+}
+
+/// Invalid session password entered by the user (4-6 characters).
+class NetworkPasswordException implements Exception {
+  const NetworkPasswordException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Validates the master session password: 4-6 characters.
+void validateSessionPassword(String password) {
+  if (password.length < 4 || password.length > 6) {
+    throw const NetworkPasswordException(
+      'Hasło sesji musi mieć od 4 do 6 znaków.',
+    );
+  }
+}
+
+/// Collects non-loopback IPv4 addresses of this device so the master screen
+/// can show addresses the user can type manually when mDNS is blocked.
+Future<List<String>> _collectLocalIpv4Addresses() async {
+  final addresses = <String>[];
+  try {
+    final interfaces = await NetworkInterface.list(
+      type: InternetAddressType.IPv4,
+      includeLoopback: false,
+      includeLinkLocal: false,
+    );
+    for (final interface in interfaces) {
+      for (final address in interface.addresses) {
+        if (!addresses.contains(address.address)) {
+          addresses.add(address.address);
+        }
+      }
+    }
+  } catch (_) {
+    // Network interface enumeration can fail in restricted sandboxes.
+  }
+  return addresses;
+}
+
+
+/// Progress of the two-way database sync with the master.
+enum SyncState {
+  idle,
+  inProgress,
+  success,
+  error,
+}
+
+// ---------------------------------------------------------------------------
+// Mode (persisted in SharedPreferences)
+// ---------------------------------------------------------------------------
+
+/// Persisted network working mode: solo / master / client.
+class NetworkModeNotifier extends AsyncNotifier<NetworkMode> {
+  static const String _prefsKey = 'network_mode';
+
+  @override
+  Future<NetworkMode> build() async {
+    final prefs = await SharedPreferences.getInstance();
+    final stored = prefs.getString(_prefsKey);
+    return NetworkMode.values.firstWhere(
+      (mode) => mode.name == stored,
+      orElse: () => NetworkMode.solo,
+    );
+  }
+
+  Future<void> setMode(NetworkMode mode) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefsKey, mode.name);
+    state = AsyncValue.data(mode);
+  }
+}
+
+final networkModeProvider =
+    AsyncNotifierProvider<NetworkModeNotifier, NetworkMode>(
+      NetworkModeNotifier.new,
+    );
+
+// ---------------------------------------------------------------------------
+// Master server
+// ---------------------------------------------------------------------------
+
+/// Runs the local HTTP/WebSocket master server, broadcasts the `_bandsync._tcp`
+/// mDNS service and tracks connected client devices.
+class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
+  final MasterServerService _service = MasterServerService();
+  BonsoirBroadcast? _broadcast;
+  String _sessionName = 'BandSync Master';
+
+  @override
+  Future<MasterServerStatus> build() async {
+    _service.onStatusChanged = _emitStatus;
+    // Answer `sync_request` messages with a full database snapshot built
+    // from the local Drift database.
+    _service.configureSync(
+      builder: () async => DatabaseSyncService(
+        ref.read(appDatabaseProvider),
+      ).buildSnapshot(),
+    );
+    ref.onDispose(() async {
+      await _stopBroadcast();
+      await _service.stop();
+    });
+    return const MasterServerStatus();
+  }
+
+  void _emitStatus() {
+    final current = state.value;
+    if (current == null) return;
+    state = AsyncValue.data(
+      MasterServerStatus(
+        isRunning: _service.isRunning,
+        port: _service.port,
+        localAddresses: current.localAddresses,
+        mdnsActive: _broadcast != null,
+        sessionName: _service.sessionName,
+        clients: _service.clients,
+        currentSongId: _service.currentSongId,
+        currentSlideIndex: _service.currentSlideIndex,
+      ),
+    );
+  }
+
+  /// Starts the server with [password] (4-6 chars) and announces it via mDNS.
+  Future<void> start({required String password, String? sessionName}) async {
+    validateSessionPassword(password);
+    state = const AsyncValue.loading();
+    try {
+      _sessionName = (sessionName?.trim().isNotEmpty ?? false)
+          ? sessionName!.trim()
+          : 'BandSync Master';
+      final port = await _service.start(
+        password: password,
+        sessionName: _sessionName,
+      );
+      final addresses = await _collectLocalIpv4Addresses();
+      await _startBroadcast(port);
+      state = AsyncValue.data(
+        MasterServerStatus(
+          isRunning: true,
+          port: port,
+          localAddresses: addresses,
+          mdnsActive: _broadcast != null,
+          sessionName: _sessionName,
+          clients: _service.clients,
+        ),
+      );
+    } catch (error, stack) {
+      state = AsyncValue.error(error, stack);
+    }
+  }
+
+  Future<void> stop() async {
+    await _stopBroadcast();
+    await _service.stop();
+    state = AsyncValue.data(MasterServerStatus(sessionName: _sessionName));
+  }
+
+  /// Pushes the master's current live song/slide to all connected clients.
+  /// The master hosting the server does not follow itself, so broadcasting
+  /// here is safe.
+  void broadcastCurrentLiveState() {
+    final songId = _service.currentSongId;
+    if (!isRunningWithClients || songId == null) return;
+    _service.broadcastLiveMessage(
+      NetworkMessage(
+        type: NetworkMessageType.liveSongChanged,
+        payload: {'songId': songId},
+      ),
+    );
+    final slideIndex = _service.currentSlideIndex;
+    if (slideIndex != null) {
+      _service.broadcastLiveMessage(
+        NetworkMessage(
+          type: NetworkMessageType.liveSlideChanged,
+          payload: {'songId': songId, 'slideIndex': slideIndex},
+        ),
+      );
+    }
+  }
+
+  bool get isRunningWithClients =>
+      _service.isRunning &&
+      ref.read(clientConnectionProvider).value?.isConnected == true;
+
+  /// Master-side manual trigger of the database exchange: answers every
+  /// connected client's `sync_request` with a fresh snapshot. The clients
+  /// merge it into their own databases.
+  Future<void> requestMasterSync() async {
+    if (!_service.isRunning) return;
+    final snapshot = await DatabaseSyncService(
+      ref.read(appDatabaseProvider),
+    ).buildSnapshot();
+    _service.broadcastSyncPayload(snapshot);
+  }
+
+  /// Pushes the song currently opened on this device (the device hosting the
+  /// master server) to every connected client.
+  void publishLiveSong(String songId) {
+    _service.broadcastLiveMessage(
+      NetworkMessage(
+        type: NetworkMessageType.liveSongChanged,
+        payload: {'songId': songId},
+      ),
+    );
+  }
+
+  /// Pushes the live slide index to every connected client.
+  void publishLiveSlide(String songId, int slideIndex) {
+    _service.broadcastLiveMessage(
+      NetworkMessage(
+        type: NetworkMessageType.liveSlideChanged,
+        payload: {'songId': songId, 'slideIndex': slideIndex},
+      ),
+    );
+  }
+
+  Future<void> _startBroadcast(int port) async {
+    try {
+      final broadcast = BonsoirBroadcast(
+        service: BonsoirService(
+          name: _sessionName,
+          type: bandsyncServiceType,
+          port: port,
+          attributes: {'name': _sessionName, 'port': '$port'},
+        ),
+      );
+      await broadcast.initialize();
+      await broadcast.start();
+      _broadcast = broadcast;
+    } catch (_) {
+      // mDNS unavailable (permission, sandbox): manual IP entry still works.
+      _broadcast = null;
+    }
+  }
+
+  Future<void> _stopBroadcast() async {
+    final broadcast = _broadcast;
+    _broadcast = null;
+    if (broadcast == null) return;
+    try {
+      await broadcast.stop();
+    } catch (_) {
+      // Ignore: the service may already be gone.
+    }
+  }
+}
+
+final masterServerProvider =
+    AsyncNotifierProvider<MasterServerNotifier, MasterServerStatus>(
+      MasterServerNotifier.new,
+    );
+
+// ---------------------------------------------------------------------------
+// Client connection
+// ---------------------------------------------------------------------------
+
+/// Scans the local network for `_bandsync._tcp` masters via mDNS and manages
+/// the WebSocket connection, including password authentication and persistent
+/// session tokens.
+class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
+  final ClientConnectionService _service = ClientConnectionService();
+  BonsoirDiscovery? _discovery;
+  final Map<String, DiscoveredServer> _discoveredServers = {};
+  Completer<NetworkMessage>? _pendingAuth;
+  ClientConnectionState _state = ClientConnectionState.disconnected;
+  String? _host;
+  int? _port;
+  String? _serverName;
+  String? _errorMessage;
+  bool _followLive = true;
+  SyncState _syncState = SyncState.idle;
+  String? _lastSyncSummary;
+  DateTime? _lastSyncAt;
+  String? _lastSyncError;
+
+  @override
+  Future<ClientStatus> build() async {
+    ref.onDispose(() async {
+      await stopDiscovery();
+      await _service.disconnect();
+      _pendingAuth?.completeError(StateError('client disposed'));
+    });
+    return _buildStatus();
+  }
+
+  ClientStatus _buildStatus() {
+    return ClientStatus(
+      discoveryActive: _discovery != null,
+      discoveredServers: _discoveredServers.values.toList()
+        ..sort((a, b) => a.name.compareTo(b.name)),
+      state: _state,
+      host: _host,
+      port: _port,
+      serverName: _serverName,
+      errorMessage: _errorMessage,
+      followLive: _followLive,
+      syncState: _syncState,
+      lastSyncSummary: _lastSyncSummary,
+      lastSyncAt: _lastSyncAt,
+      lastSyncError: _lastSyncError,
+    );
+  }
+
+  void _emit() {
+    final current = state.value;
+    if (current == null) return;
+    state = AsyncValue.data(_buildStatus());
+  }
+
+  // -- mDNS discovery -------------------------------------------------------
+
+  /// Starts scanning the local network for BandSync masters.
+  Future<void> startDiscovery() async {
+    if (_discovery != null) return;
+    try {
+      final discovery = BonsoirDiscovery(type: bandsyncServiceType);
+      discovery.eventStream?.listen(_handleDiscoveryEvent);
+      await discovery.initialize();
+      await discovery.start();
+      _discovery = discovery;
+      _emit();
+    } catch (_) {
+      _discovery = null;
+      _emit();
+    }
+  }
+
+  /// Stops the mDNS scan.
+  Future<void> stopDiscovery() async {
+    final discovery = _discovery;
+    _discovery = null;
+    if (discovery == null) return;
+    try {
+      await discovery.stop();
+    } catch (_) {
+      // Ignore: discovery may already be stopped.
+    }
+    _emit();
+  }
+
+  void _handleDiscoveryEvent(BonsoirDiscoveryEvent event) {
+    final service = event.service;
+    if (service == null) return;
+    switch (event) {
+      case BonsoirDiscoveryServiceFoundEvent():
+        // Resolved services carry host addresses; unresolved ones are
+        // resolved on demand.
+        unawaitedGuarded(_resolveService(service));
+      case BonsoirDiscoveryServiceResolvedEvent():
+      case BonsoirDiscoveryServiceUpdatedEvent():
+        final host = service.hostAddress ?? service.hostname;
+        if (host == null || host.isEmpty) return;
+        _discoveredServers[_serverKey(service.name, service.port)] =
+            DiscoveredServer(
+              name: service.name,
+              host: host,
+              port: service.port,
+            );
+      case BonsoirDiscoveryServiceLostEvent():
+        _discoveredServers.remove(_serverKey(service.name, service.port));
+      default:
+        break;
+    }
+    _emit();
+  }
+
+  Future<void> _resolveService(BonsoirService service) async {
+    try {
+      _discovery?.serviceResolver.resolveService(service);
+    } catch (_) {
+      // Platform without a resolver: fall back to manual IP entry.
+    }
+  }
+
+  String _serverKey(String name, int port) => '$name#$port';
+
+  // -- Connection ------------------------------------------------------------
+
+  /// Connects to the master at [host]:[port]. Uses the stored session token
+  /// when available; otherwise the server replies `password_required` and the
+  /// UI should call [submitPassword].
+  Future<void> connectToServer({
+    required String host,
+    required int port,
+    String? serverName,
+  }) async {
+    _host = host;
+    _port = port;
+    _serverName = serverName;
+    _errorMessage = null;
+    _syncState = SyncState.idle;
+    _lastSyncError = null;
+    final storedFollowLive = await _loadFollowLivePreference();
+    _followLive = storedFollowLive ?? _followLive;
+    _state = ClientConnectionState.connecting;
+    _emit();
+
+    try {
+      final profile = ref.read(activeMusicianProfileProvider).value;
+      final storedToken = await NetworkTokenStore.getServerToken(
+        host: host,
+        port: port,
+      );
+
+      await _service.connect(
+        host: host,
+        port: port,
+        onMessage: _handleServerMessage,
+        onDisconnected: _handleServerDisconnect,
+      );
+
+      final response = await _requestAuth(
+        token: storedToken,
+        deviceName: profile?.name ?? 'BandSync klient',
+        role: profile?.role ?? '?',
+      );
+      await _applyAuthResponse(response, host: host, port: port);
+    } catch (error) {
+      await _service.disconnect();
+      _state = ClientConnectionState.error;
+      _errorMessage = 'Nie można połączyć się z serwerem: $error';
+      _emit();
+    }
+  }
+
+  /// Sends the session [password] for the currently connecting server.
+  Future<void> submitPassword(String password) async {
+    if (!_service.isConnected) return;
+    _state = ClientConnectionState.connecting;
+    _errorMessage = null;
+    _emit();
+    final profile = ref.read(activeMusicianProfileProvider).value;
+    try {
+      final response = await _requestAuth(
+        password: password,
+        deviceName: profile?.name ?? 'BandSync klient',
+        role: profile?.role ?? '?',
+      );
+      await _applyAuthResponse(
+        response,
+        host: _host!,
+        port: _port!,
+      );
+    } catch (error) {
+      _errorMessage = 'Autoryzacja nie powiodła się: $error';
+      _state = ClientConnectionState.error;
+      _emit();
+    }
+  }
+
+  /// Closes the connection to the master.
+  Future<void> disconnect() async {
+    final host = _host;
+    final port = _port;
+    await _service.disconnect();
+    if (host != null && port != null) {
+      await NetworkTokenStore.clearServerToken(host: host, port: port);
+    }
+    _state = ClientConnectionState.disconnected;
+    _host = null;
+    _port = null;
+    _serverName = null;
+    _syncState = SyncState.idle;
+    _emit();
+  }
+
+  /// Sends a live-song update to the master (relayed to other clients).
+  void sendLiveSongChanged(String songId) {
+    _service.send(
+      NetworkMessage(
+        type: NetworkMessageType.liveSongChanged,
+        payload: {'songId': songId},
+      ),
+    );
+  }
+
+  /// Sends a live-slide update to the master (relayed to other clients).
+  void sendLiveSlideChanged(String songId, int slideIndex) {
+    _service.send(
+      NetworkMessage(
+        type: NetworkMessageType.liveSlideChanged,
+        payload: {'songId': songId, 'slideIndex': slideIndex},
+      ),
+    );
+  }
+
+  /// Toggles whether the client automatically follows the master's live
+  /// song/slide; the choice is persisted in SharedPreferences.
+  Future<void> setFollowLive(bool enabled) async {
+    _followLive = enabled;
+    _emit();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_followLivePrefsKey, enabled);
+  }
+
+  static const String _followLivePrefsKey = 'network_follow_live';
+
+  Future<bool?> _loadFollowLivePreference() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_followLivePrefsKey);
+  }
+
+  /// The song the master currently shows live, or `null` when disconnected,
+  /// live following is off or no live song was received yet.
+  String? effectiveLiveSongId() {
+    final status = state.value;
+    if (status == null || !status.isConnected || !status.followLive) {
+      return null;
+    }
+    return status.liveSongId;
+  }
+
+  /// Live slide index of the master for [songId], or `null` when this device
+  /// does not follow that song.
+  int? liveSlideIndexFor(String songId) {
+    if (effectiveLiveSongId() != songId) return null;
+    return state.value?.liveSlideIndex;
+  }
+
+
+
+  /// Runs a two-way database sync: sends `sync_request`, merges the master's
+  /// `sync_payload` snapshot into the local database and records unresolved
+  /// conflicts in [syncConflictsProvider].
+  Future<void> syncDatabaseNow() async {
+    if (!_service.isConnected || _syncState == SyncState.inProgress) return;
+    _syncState = SyncState.inProgress;
+    _lastSyncError = null;
+    _emit();
+    try {
+      final service = DatabaseSyncService(ref.read(appDatabaseProvider));
+      final completer = Completer<SyncSnapshot>();
+      _pendingSyncResponse = completer;
+      _pendingSyncRequest = true;
+      _service.send(
+        const NetworkMessage(type: NetworkMessageType.syncRequest),
+      );
+      final result = await completer.future.timeout(
+        const Duration(seconds: 20),
+        onTimeout: () => throw TimeoutException('Serwer nie wysłał danych'),
+      );
+      final merged = await service.mergeRemoteSnapshot(result);
+      final conflictNotifier = ref.read(syncConflictsProvider.notifier);
+      conflictNotifier.replaceConflicts(merged.conflicts);
+      // Song/note family providers refresh reactively through Drift's
+      // table-update stream; nothing else to invalidate here.
+      ref.read(musicianProfilesRevisionProvider.notifier).bump();
+      _lastSyncSummary = merged.describe();
+      _lastSyncAt = DateTime.now();
+      _lastSyncError = null;
+      _syncState = SyncState.success;
+    } catch (error) {
+      _lastSyncError = 'Synchronizacja nie powiodła się: $error';
+      _syncState = SyncState.error;
+    } finally {
+      _pendingSyncRequest = false;
+      _pendingSyncResponse = null;
+      _emit();
+    }
+  }
+
+  /// Response future of the sync currently in flight; set while
+  /// [_pendingSyncRequest] is active and completed by the `sync_payload`
+  /// message.
+  Completer<SyncSnapshot>? _pendingSyncResponse;
+
+  /// `true` while a `sync_request` round trip is waiting for the master's
+  /// `sync_payload`; late payloads are ignored.
+  bool _pendingSyncRequest = false;
+
+  /// Sends `auth_request` and waits for the server's `auth_response`.
+  Future<NetworkMessage> _requestAuth({
+    String? token,
+    String? password,
+    required String deviceName,
+    required String role,
+  }) async {
+    final completer = Completer<NetworkMessage>();
+    _pendingAuth = completer;
+    _service.send(
+      NetworkMessage(
+        type: NetworkMessageType.authRequest,
+        payload: {
+          'token': ?token,
+          'password': ?password,
+          'deviceName': deviceName,
+          'role': role,
+        },
+      ),
+    );
+    return completer.future.timeout(
+      const Duration(seconds: 6),
+      onTimeout: () =>
+          throw TimeoutException('Serwer nie odpowiedział na autoryzację'),
+    );
+  }
+
+  void _handleServerMessage(NetworkMessage message) {
+    switch (message.type) {
+      case NetworkMessageType.authResponse:
+        final pending = _pendingAuth;
+        _pendingAuth = null;
+        if (pending != null && !pending.isCompleted) {
+          pending.complete(message);
+        }
+      case NetworkMessageType.liveSongChanged:
+        final songId = message.payload['songId'] as String?;
+        _applyLiveUpdate(
+          (current) => current.copyWith(liveSongId: songId, liveSlideIndex: null),
+          songId: songId,
+          slideIndex: null,
+        );
+      case NetworkMessageType.liveSlideChanged:
+        final songId = message.payload['songId'] as String?;
+        final slideIndex = switch (message.payload['slideIndex']) {
+          final int value => value,
+          final String value => int.tryParse(value),
+          _ => null,
+        };
+        _applyLiveUpdate(
+          (current) => current.copyWith(
+            liveSongId: songId ?? current.liveSongId,
+            liveSlideIndex: slideIndex,
+          ),
+          songId: state.value?.liveSongId,
+          slideIndex: slideIndex,
+        );
+      case NetworkMessageType.syncPayload:
+        unawaitedGuarded(_handleSyncPayload(message));
+    }
+  }
+
+  /// Stores the live position in the client status and (when live following
+  /// is on) emits the navigation event handled by the navigator listener.
+  void _applyLiveUpdate(
+    ClientStatus Function(ClientStatus) update, {
+    required String? songId,
+    required int? slideIndex,
+  }) {
+    final current = state.value;
+    if (current != null) {
+      state = AsyncValue.data(update(current));
+    }
+    if (songId == null) return;
+    final status = state.value;
+    if (status == null || !status.isConnected || !status.followLive) return;
+    _onLiveSongChanged?.call(songId);
+    if (slideIndex != null) _onLiveSlideChanged?.call(songId, slideIndex);
+  }
+
+  /// Invoked when a live song message arrives while live following is on.
+  void Function(String songId)? _onLiveSongChanged;
+
+  /// Invoked when a live slide message arrives while live following is on.
+  void Function(String songId, int slideIndex)? _onLiveSlideChanged;
+
+  /// Decodes the master's database snapshot and completes the future waited
+  /// on by [syncDatabaseNow].
+  Future<void> _handleSyncPayload(NetworkMessage message) async {
+    final pending = _pendingSyncResponse;
+    if (pending == null || pending.isCompleted || !_pendingSyncRequest) {
+      return;
+    }
+    final data = message.payload['data'];
+    if (data is! Map) {
+      pending.completeError(
+        StateError('Nieprawidłowy format danych synchronizacji'),
+      );
+      return;
+    }
+    try {
+      pending.complete(
+        SyncSnapshot.fromJson(Map<String, dynamic>.from(data)),
+      );
+    } catch (error) {
+      pending.completeError(error);
+    }
+  }
+
+  Future<void> _applyAuthResponse(
+    NetworkMessage response, {
+    required String host,
+    required int port,
+  }) async {
+    final success = response.payload['success'] == true;
+    final token = response.payload['token'] as String?;
+    final reason = response.payload['reason'] as String?;
+    final serverName = response.payload['sessionName'] as String?;
+
+    if (success) {
+      if (token != null) {
+        await NetworkTokenStore.saveServerToken(
+          host: host,
+          port: port,
+          token: token,
+        );
+      }
+      _state = ClientConnectionState.connected;
+      _serverName = serverName ?? _serverName;
+      _errorMessage = null;
+      _emit();
+      // Two-way database sync starts automatically right after a successful
+      // authentication.
+      unawaitedGuarded(syncDatabaseNow());
+      return;
+    }
+
+    if (reason == 'invalid_password') {
+      // Forget a stale token so the next attempt asks for the password.
+      await NetworkTokenStore.clearServerToken(host: host, port: port);
+      _state = ClientConnectionState.awaitingPassword;
+      _errorMessage = 'Nieprawidłowe hasło sesji.';
+      _emit();
+      return;
+    }
+
+    _state = ClientConnectionState.awaitingPassword;
+    _errorMessage = null;
+    _emit();
+  }
+
+  void _handleServerDisconnect() {
+    _state = ClientConnectionState.disconnected;
+    _errorMessage = 'Utracono połączenie z serwerem.';
+    _emit();
+  }
+}
+
+final clientConnectionProvider =
+    AsyncNotifierProvider<ClientConnectionNotifier, ClientStatus>(
+      ClientConnectionNotifier.new,
+    );
+
+// ---------------------------------------------------------------------------
+// Sync conflicts
+// ---------------------------------------------------------------------------
+
+/// Unresolved songs edited on both devices during a database sync, listed
+/// and resolved on the `SyncConflictDiffScreen`.
+class SyncConflictsNotifier extends Notifier<List<SyncConflict>> {
+  @override
+  List<SyncConflict> build() => const [];
+
+  /// Replaces the list after a sync round (empty when nothing conflicted).
+  void replaceConflicts(List<SyncConflict> conflicts) {
+    state = List.unmodifiable(conflicts);
+  }
+
+  /// Drops one conflict and returns `true` when the chosen version was
+  /// written to the local database.
+  ///
+  /// [side] `local`: only forgets the conflict (the local version already
+  /// is the database state); [side] `remote`: overwrites the local song with
+  /// the remote bundle inside a Drift transaction.
+  Future<bool> resolve(SyncConflict conflict, SyncConflictSide side) async {
+    if (side == SyncConflictSide.remote) {
+      final database = ref.read(appDatabaseProvider);
+      await DatabaseSyncService(database).applyRemoteSong(conflict.remote);
+    }
+    state = List.unmodifiable(
+      state.where((item) => item.songId != conflict.songId),
+    );
+    return side == SyncConflictSide.remote;
+  }
+}
+
+final syncConflictsProvider =
+    NotifierProvider<SyncConflictsNotifier, List<SyncConflict>>(
+      SyncConflictsNotifier.new,
+    );
+
+// ---------------------------------------------------------------------------
+// Home-screen badge
+// ---------------------------------------------------------------------------
+
+/// Compact network status shown next to the profile name in the songbook app
+/// bar: green "Master (n)" while hosting, "Połączono" while connected.
+class NetworkBadgeData {
+  const NetworkBadgeData({required this.label, required this.isMaster});
+
+  final String label;
+  final bool isMaster;
+}
+
+final networkBadgeProvider = Provider<NetworkBadgeData?>((ref) {
+  final master = ref.watch(masterServerProvider).value;
+  if (master != null && master.isRunning) {
+    return NetworkBadgeData(
+      label: 'Master (${master.authorizedClientCount})',
+      isMaster: true,
+    );
+  }
+  final client = ref.watch(clientConnectionProvider).value;
+  if (client != null && client.isConnected) {
+    return const NetworkBadgeData(label: 'Połączono', isMaster: false);
+  }
+  return null;
+});
