@@ -551,7 +551,7 @@ class _ClientModeSection extends ConsumerWidget {
                         ? () => ref
                               .read(clientConnectionProvider.notifier)
                               .disconnect()
-                        : () => _connectManually(ref),
+                        : () => _connectManually(context, ref),
                     icon: Icon(
                       status.state == ClientConnectionState.connected
                           ? Icons.link_off
@@ -597,13 +597,23 @@ class _ClientModeSection extends ConsumerWidget {
     );
   }
 
-  Future<void> _connectManually(WidgetRef ref) async {
+  Future<void> _connectManually(BuildContext context, WidgetRef ref) async {
     final host = hostController.text.trim();
     final port = int.tryParse(portController.text.trim());
     if (host.isEmpty || port == null) return;
     await ref
         .read(clientConnectionProvider.notifier)
         .connectToServer(host: host, port: port);
+    // Surface connection failures explicitly instead of staying silent.
+    final status = ref.read(clientConnectionProvider).value;
+    if (status != null &&
+        status.state == ClientConnectionState.error &&
+        status.errorMessage != null) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(status.errorMessage!)),
+      );
+    }
   }
 }
 

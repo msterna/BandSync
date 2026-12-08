@@ -163,6 +163,17 @@ class MasterServerService {
       (channel, subprotocol) => _onConnection(channel),
     );
     return (Request request) async {
+      // Plain HTTP health probe: lets a second machine confirm server reachability
+      // in a browser at http://<master-ip>:<port>/health.
+      final isUpgrade = request.headers['upgrade']?.toLowerCase() == 'websocket';
+      if (request.method == 'GET' &&
+          request.url.path.endsWith('health') &&
+          !isUpgrade) {
+        return Response.ok(
+          'BandSync master OK session=$_sessionName clients=${_clients.length}\n',
+          headers: {'content-type': 'text/plain; charset=utf-8'},
+        );
+      }
       final response = await webSocketConnect(request);
       return response;
     };
