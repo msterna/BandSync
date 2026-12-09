@@ -43,8 +43,9 @@ class _ClientConnection {
 
 /// Local HTTP/WebSocket server that acts as the BandSync master: it verifies
 /// the session password, issues persistent session tokens, tracks connected
-/// client devices and relays live song/slide updates to every authorized
-/// client.
+/// client devices, merges client database snapshots received with
+/// `sync_request` into its own database and relays live song/slide updates
+/// to every authorized client.
 class MasterServerService {
   MasterServerService();
 
@@ -69,9 +70,18 @@ class MasterServerService {
   /// Set by the Riverpod layer through [configureSync].
   Future<SyncSnapshot>? Function()? snapshotBuilder;
 
-  /// Installs the sync snapshot producer called by [buildSyncPayloadMessage].
-  void configureSync({required Future<SyncSnapshot>? Function()? builder}) {
+  /// Merges a client's snapshot into the master database before the reply
+  /// snapshot is built. Set by the Riverpod layer through [configureSync].
+  Future<void> Function(SyncSnapshot snapshot)? snapshotMerger;
+
+  /// Installs the sync snapshot producer and the client-snapshot merger used
+  /// when answering `sync_request` messages.
+  void configureSync({
+    required Future<SyncSnapshot>? Function()? builder,
+    Future<void> Function(SyncSnapshot snapshot)? merger,
+  }) {
     snapshotBuilder = builder;
+    snapshotMerger = merger;
   }
 
   bool get isRunning => _server != null;
@@ -239,14 +249,40 @@ class MasterServerService {
       case NetworkMessageType.liveSlideChanged:
         _handleLiveMessage(connection, message);
       case NetworkMessageType.syncRequest:
-        unawaitedGuarded(_respondWithSyncPayload(connection));
+        unawaitedGuarded(_handleSyncRequest(connection, message));
     }
   }
 
-  /// Replies to `sync_request` with the full database snapshot; falls back
-  /// to an empty snapshot when no builder is configured or it fails.
-  Future<void> _respondWithSyncPayload(_ClientConnection connection) async {
+  /// Handles `sync_request` in both directions: merges the client's local
+  /// snapshot (attached under the `snapshot` key) into the master database,
+  /// then replies with the full resulting snapshot and distributes it to the
+  /// other connected clients, so songs added on any device reach every
+  /// device and the master.
+  Future<void> _handleSyncRequest(
+    _ClientConnection connection,
+    NetworkMessage message,
+  ) async {
     if (!connection.authorized) return;
+
+    // Correlation id echoed back in the reply so the requesting client can
+    // tell its own response apart from broadcasts meant for other devices.
+    final requestId = message.payload['requestId'] as String?;
+
+    // 1. Merge the client's snapshot into the master database (best effort:
+    //    a malformed payload must not break the sync round trip).
+    final rawSnapshot = message.payload['snapshot'];
+    if (rawSnapshot is Map && snapshotMerger != null) {
+      try {
+        await snapshotMerger!(
+          SyncSnapshot.fromJson(Map<String, dynamic>.from(rawSnapshot)),
+        );
+      } catch (_) {
+        // Ignore a failing merge; the master still answers below.
+      }
+    }
+
+    // 2. Build the full resulting snapshot; fall back to an empty snapshot
+    //    when no builder is configured or it fails.
     SyncSnapshot snapshot;
     try {
       snapshot =
@@ -254,15 +290,25 @@ class MasterServerService {
     } catch (_) {
       snapshot = SyncSnapshot(sentAt: DateTime.now());
     }
-    connection.channel.sink.add(
-      jsonEncode({
-        'type': NetworkMessageType.syncPayload,
-        'payload': {
-          'status': 'ok',
-          'data': snapshot.toJson(),
-        },
-      }),
-    );
+
+    // 3. Reply to the requester and spread the merged database to the other
+    //    authorized clients. The echoed `requestId` lets every recipient
+    //    match the payload against its own pending sync; payloads that do
+    //    not match are merged as background updates.
+    final encoded = jsonEncode({
+      'type': NetworkMessageType.syncPayload,
+      'payload': {
+        'status': 'ok',
+        'data': snapshot.toJson(),
+        'requestId': ?requestId,
+      },
+    });
+    connection.channel.sink.add(encoded);
+    for (final client in _clients.values) {
+      if (client.authorized && client.id != connection.id) {
+        client.channel.sink.add(encoded);
+      }
+    }
   }
 
   /// Sends a `sync_payload` carrying [snapshot] to every authorized client.

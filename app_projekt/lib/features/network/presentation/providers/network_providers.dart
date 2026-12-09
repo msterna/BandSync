@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:bonsoir/bonsoir.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:app_projekt/core/database/database_provider.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
@@ -262,10 +263,14 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
   Future<MasterServerStatus> build() async {
     _service.onStatusChanged = _emitStatus;
     // Answer `sync_request` messages with a full database snapshot built
-    // from the local Drift database.
+    // from the local Drift database, and merge any snapshot attached by a
+    // client into this device's database before answering.
     _service.configureSync(
       builder: () async =>
           DatabaseSyncService(ref.read(appDatabaseProvider)).buildSnapshot(),
+      merger: (snapshot) async => DatabaseSyncService(
+        ref.read(appDatabaseProvider),
+      ).mergeRemoteSnapshot(snapshot),
     );
     ref.onDispose(() async {
       await _stopBroadcast();
@@ -719,9 +724,10 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     return state.value?.liveSlideIndex;
   }
 
-  /// Runs a two-way database sync: sends `sync_request`, merges the master's
-  /// `sync_payload` snapshot into the local database and records unresolved
-  /// conflicts in [syncConflictsProvider].
+  /// Runs a two-way database sync: uploads the local snapshot with
+  /// `sync_request`, merges the master's `sync_payload` snapshot into the
+  /// local database and records unresolved conflicts in
+  /// [syncConflictsProvider].
   Future<void> syncDatabaseNow() async {
     if (!_service.isConnected || _syncState == SyncState.inProgress) return;
     _syncState = SyncState.inProgress;
@@ -729,10 +735,22 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     _emit();
     try {
       final service = DatabaseSyncService(ref.read(appDatabaseProvider));
+      // Upload this device's full snapshot together with the request, so the
+      // master merges it and answers with the merged database. The request
+      // id lets this device recognise its own reply among the broadcasts
+      // other clients' syncs produce.
+      final localSnapshot = await service.buildSnapshot();
+      final requestId = const Uuid().v4();
       final completer = Completer<SyncSnapshot>();
       _pendingSyncResponse = completer;
       _pendingSyncRequest = true;
-      _service.send(const NetworkMessage(type: NetworkMessageType.syncRequest));
+      _pendingSyncRequestId = requestId;
+      _service.send(
+        NetworkMessage(
+          type: NetworkMessageType.syncRequest,
+          payload: {'snapshot': localSnapshot.toJson(), 'requestId': requestId},
+        ),
+      );
       final result = await completer.future.timeout(
         const Duration(seconds: 20),
         onTimeout: () => throw TimeoutException('Serwer nie wysłał danych'),
@@ -753,6 +771,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     } finally {
       _pendingSyncRequest = false;
       _pendingSyncResponse = null;
+      _pendingSyncRequestId = null;
       _emit();
     }
   }
@@ -765,6 +784,11 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   /// `true` while a `sync_request` round trip is waiting for the master's
   /// `sync_payload`; late payloads are ignored.
   bool _pendingSyncRequest = false;
+
+  /// Correlation id of the `sync_request` in flight; the master echoes it in
+  /// the reply so this device can tell its own response from the broadcasts
+  /// other clients' syncs generate.
+  String? _pendingSyncRequestId;
 
   /// Sends `auth_request` and waits for the server's `auth_response`.
   Future<NetworkMessage> _requestAuth({
@@ -843,10 +867,19 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   }
 
   /// Decodes the master's database snapshot and completes the future waited
-  /// on by [syncDatabaseNow].
+  /// on by [syncDatabaseNow]. Payloads that do not carry the pending request
+  /// id are broadcasts of another device's sync result and are merged in the
+  /// background instead, so songs added on one device reach every device.
   Future<void> _handleSyncPayload(NetworkMessage message) async {
+    final requestId = message.payload['requestId'] as String?;
     final pending = _pendingSyncResponse;
-    if (pending == null || pending.isCompleted || !_pendingSyncRequest) {
+    final isOwnResponse = pending != null &&
+        !pending.isCompleted &&
+        _pendingSyncRequest &&
+        requestId != null &&
+        requestId == _pendingSyncRequestId;
+    if (!isOwnResponse) {
+      await _mergeBroadcastSnapshot(message);
       return;
     }
     final data = message.payload['data'];
@@ -860,6 +893,29 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       pending.complete(SyncSnapshot.fromJson(Map<String, dynamic>.from(data)));
     } catch (error) {
       pending.completeError(error);
+    }
+  }
+
+  /// Merges an unsolicited `sync_payload` broadcast — the result of another
+  /// device's sync spread by the master — into the local database without
+  /// touching the sync state machine driven by [syncDatabaseNow].
+  Future<void> _mergeBroadcastSnapshot(NetworkMessage message) async {
+    final data = message.payload['data'];
+    if (data is! Map) return;
+    try {
+      final snapshot = SyncSnapshot.fromJson(Map<String, dynamic>.from(data));
+      final service = DatabaseSyncService(ref.read(appDatabaseProvider));
+      final merged = await service.mergeRemoteSnapshot(snapshot);
+      if (merged.conflicts.isNotEmpty) {
+        ref
+            .read(syncConflictsProvider.notifier)
+            .replaceConflicts(merged.conflicts);
+      }
+      // Song/note family providers refresh reactively through Drift's
+      // table-update stream; the profile revision is bumped explicitly.
+      ref.read(musicianProfilesRevisionProvider.notifier).bump();
+    } catch (_) {
+      // A malformed or failing broadcast merge must not surface as an error.
     }
   }
 

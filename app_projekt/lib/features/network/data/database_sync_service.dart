@@ -49,6 +49,11 @@ class DatabaseSyncResult {
 /// Merge rules (all applied inside a single `db.transaction`):
 /// - songs known only on one side are inserted with their `alt_titles`,
 ///   `chord_sets` and `song_tags`;
+/// - an incoming song with an unknown `id` whose normalized title and lyrics
+///   already exist locally under another `id` never creates a duplicate
+///   `songs` row: its children (alt titles, chord sets matched by
+///   key/capo/chords, tags) are merged into the existing local song and
+///   musician notes are re-pointed to it;
 /// - musician notes merge per `(songId, profileId)` — the newer `updatedAt`
 ///   wins, so notes of e.g. Guitar 1 never overwrite Pianino's notes;
 /// - musician profiles merge per `profileId` — the table has no `updatedAt`
@@ -140,6 +145,18 @@ class DatabaseSyncService {
   Future<DatabaseSyncResult> mergeRemoteSnapshot(SyncSnapshot remote) async {
     final local = await buildSnapshot();
     final localSongsById = {for (final song in local.songs) song.id: song};
+    // Content-based index used to detect songs that exist locally under a
+    // different UUID (same normalized title + lyrics).
+    final localSongsByContentKey = <String, SyncSongBundle>{};
+    for (final song in local.songs) {
+      localSongsByContentKey.putIfAbsent(
+        _contentKey(song.title, song.lyrics),
+        () => song,
+      );
+    }
+    // Remote song id -> local song id its content was merged into. Musician
+    // notes arriving for a deduplicated song are re-pointed to the local row.
+    final songIdRemap = <String, String>{};
 
     var songsAdded = 0;
     var songsUpdated = 0;
@@ -176,6 +193,17 @@ class DatabaseSyncService {
         final localSong = localSongsById[remoteSong.id];
 
         if (localSong == null) {
+          // Unknown id: check whether the same song already exists locally
+          // under a different UUID (identical normalized title + lyrics).
+          final existing = localSongsByContentKey[
+              _contentKey(remoteSong.title, remoteSong.lyrics)];
+          if (existing != null) {
+            // Never create a duplicate `songs` row: merge the incoming
+            // children into the existing local song instead.
+            songIdRemap[remoteSong.id] = existing.id;
+            await _mergeSongIntoExistingSong(existing.id, remoteSong);
+            continue;
+          }
           // New song: insert it together with alt titles, chord sets and tags.
           await _writeSongBundle(remoteSong);
           songsAdded++;
@@ -219,8 +247,12 @@ class DatabaseSyncService {
         for (final note in localNotes) _noteKey(note.songId, note.profileId): note,
       };
       for (final remoteNote in remote.notes) {
+        // A note for a song merged into an existing local row must follow
+        // that row's id, otherwise it would point at a nonexistent song.
+        final targetSongId =
+            songIdRemap[remoteNote.songId] ?? remoteNote.songId;
         final localNote = localNotesByKey[
-            _noteKey(remoteNote.songId, remoteNote.profileId)];
+            _noteKey(targetSongId, remoteNote.profileId)];
         if (localNote != null &&
             !remoteNote.updatedAt.isAfter(localNote.updatedAt)) {
           continue;
@@ -229,7 +261,7 @@ class DatabaseSyncService {
             .into(_database.musicianNotes)
             .insert(
               MusicianNotesCompanion(
-                songId: Value(remoteNote.songId),
+                songId: Value(targetSongId),
                 profileId: Value(remoteNote.profileId),
                 note: Value(remoteNote.note),
                 updatedAt: Value(remoteNote.updatedAt),
@@ -254,6 +286,115 @@ class DatabaseSyncService {
   Future<void> applyRemoteSong(SyncSongBundle song) async {
     await _database.transaction(() => _writeSongBundle(song));
   }
+
+  /// Merges a remote song whose content already exists locally under a
+  /// different UUID into [existingSongId], without creating a duplicate
+  /// `songs` row: alt titles, chord sets and tags missing on the existing
+  /// song are added, and its `updatedAt` is refreshed when the remote copy
+  /// is newer.
+  Future<void> _mergeSongIntoExistingSong(
+    String existingSongId,
+    SyncSongBundle remoteSong,
+  ) async {
+    final existingSong = await (_database.select(
+      _database.songs,
+    )..where((row) => row.id.equals(existingSongId))).getSingle();
+
+    // Refresh the timestamp when the incoming copy is the newer edit.
+    if (remoteSong.updatedAt.isAfter(existingSong.updatedAt)) {
+      await (_database.update(
+        _database.songs,
+      )..where((row) => row.id.equals(existingSongId))).write(
+        SongsCompanion(updatedAt: Value(remoteSong.updatedAt)),
+      );
+    }
+
+    // Alt titles: keep the ones the existing song already has, add the rest.
+    final existingAltTitles = await (
+      _database.select(
+        _database.altTitles,
+      )..where((row) => row.songId.equals(existingSongId))
+    ).get();
+    final existingAltTitleValues = {
+      for (final row in existingAltTitles) row.altTitle,
+    };
+    for (final altTitle in remoteSong.altTitles) {
+      if (existingAltTitleValues.contains(altTitle)) continue;
+      await _database
+          .into(_database.altTitles)
+          .insert(
+            AltTitlesCompanion(
+              songId: Value(existingSongId),
+              altTitle: Value(altTitle),
+            ),
+            mode: InsertMode.insertOrIgnore,
+          );
+    }
+
+    // Chord sets: skip duplicates matched by (key, capo, chords). The table
+    // primary key is (songId, key, capo), so a set with the same key and capo
+    // but different chords can never be stored twice either.
+    final existingChordSets = await (
+      _database.select(
+        _database.chordSets,
+      )..where((row) => row.songId.equals(existingSongId))
+    ).get();
+    final existingChordSetKeys = {
+      for (final row in existingChordSets)
+        '${row.key}|${row.capo}|${row.chords}',
+    };
+    for (final set in remoteSong.chordSets) {
+      final chordSetKey = '${set.key}|${set.capo}|${set.chords}';
+      if (existingChordSetKeys.contains(chordSetKey)) continue;
+      await _database
+          .into(_database.chordSets)
+          .insert(
+            ChordSetsCompanion(
+              songId: Value(existingSongId),
+              key: Value(set.key),
+              capo: Value(set.capo),
+              chords: Value(set.chords),
+              isDefault: Value(set.isDefault),
+              defaultProfileIds: Value(jsonEncode(set.defaultProfileIds)),
+            ),
+            mode: InsertMode.insertOrIgnore,
+          );
+    }
+
+    // Tags: add only the ones missing on the existing song.
+    final existingTags = await (
+      _database.select(
+        _database.songTags,
+      )..where((row) => row.songId.equals(existingSongId))
+    ).get();
+    final existingTagValues = {for (final row in existingTags) row.tag};
+    for (final tag in remoteSong.tags) {
+      if (existingTagValues.contains(tag)) continue;
+      await _database
+          .into(_database.songTags)
+          .insert(
+            SongTagsCompanion(
+              songId: Value(existingSongId),
+              tag: Value(tag),
+            ),
+            mode: InsertMode.insertOrIgnore,
+          );
+    }
+  }
+
+  /// Normalizes text for content comparison: unifies `\r\n` to `\n`, trims
+  /// surrounding whitespace and lowercases.
+  static String _normalizeText(String text) =>
+      text.replaceAll('\r\n', '\n').trim().toLowerCase();
+
+  /// Separator that cannot appear in normalized text, so content keys of two
+  /// different songs never collide.
+  static final String _contentKeySeparator = String.fromCharCode(0);
+
+  /// Content identity of a song: normalized main title plus normalized lyrics.
+  /// Two songs sharing this key are the same song even under different UUIDs.
+  static String _contentKey(String title, String lyrics) =>
+      '${_normalizeText(title)}$_contentKeySeparator${_normalizeText(lyrics)}';
 
   Future<void> _writeSongBundle(SyncSongBundle song) async {
     await _database

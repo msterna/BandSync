@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
+import 'package:uuid/uuid.dart';
 import 'package:app_projekt/core/database/app_database.dart';
 import 'package:app_projekt/features/songs/data/models/song_model.dart';
 
@@ -461,13 +462,21 @@ class SongRepositoryImpl implements SongRepository {
       }
     ];
 
-    for (final songData in sampleSongs) {
+    for (var index = 0; index < sampleSongs.length; index++) {
+      final songData = sampleSongs[index];
+      // Deterministic UUID (v5): every fresh installation generates the same
+      // ids for the sample songs, so syncing between devices never
+      // duplicates them.
+      final seedId = const Uuid().v5(
+        Namespace.oid.value,
+        'bandsync-seed-$index',
+      );
       final song = SongModel.create(
         title: songData['title'] as String,
         lyrics: songData['lyrics'] as String,
         bpm: songData['bpm'] as int,
         timeSignature: songData['timeSignature'] as String,
-      );
+      ).copyWith(id: seedId);
 
       final altTitles = (songData['altTitles'] as List)
           .map((alt) => AltTitleModel(songId: song.id, altTitle: alt as String))
