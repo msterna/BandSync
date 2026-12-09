@@ -13,9 +13,11 @@ import 'package:app_projekt/features/songs/presentation/screens/songbook_screen.
 /// and database maintenance.
 ///
 /// The top app bar (profile name, network status, `+` and Settings) can be
-/// collapsed with the discreet eye icon in its leading corner, freeing the
-/// vertical space for the songbook. While hidden, a semi-transparent eye
-/// icon and a downward drag from the top screen edge bring it back.
+/// collapsed with the discreet eye icon at the far right of its actions,
+/// freeing the vertical space for the songbook. While hidden, a
+/// semi-transparent eye icon in the top-right corner — right above the
+/// alphabet bar — and a downward drag from the top screen edge bring it
+/// back.
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
@@ -36,6 +38,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   /// Travel distance (px) of the downward drag that re-opens the app bar.
   static const double _pullThreshold = 48.0;
+
+  /// Size of the restore (eye) button shown while the app bar is collapsed.
+  static const double _restoreButtonSize = 36.0;
+
+  /// Vertical gap (px) between the restore button and the top of the
+  /// alphabet bar, so the two never share a tap.
+  static const double _restoreButtonGap = 12.0;
+
+  /// Space reserved above the songbook while collapsed: the restore button
+  /// sits inside it, right above the alphabet bar's top edge.
+  static const double _restoreZoneHeight =
+      _restoreButtonSize + _restoreButtonGap;
 
   void _hideAppBar() => setState(() => _appBarVisible = false);
 
@@ -98,17 +112,35 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ? _buildAppBar(profileAsync)
                           : const SizedBox.shrink(),
                     ),
-                    const Expanded(child: SongbookScreen()),
+                    // While collapsed, reserve space above the songbook so
+                    // the restore eye sits above the alphabet bar's top
+                    // edge with a clear gap before the first letter.
+                    Expanded(
+                      child: _appBarVisible
+                          ? const SongbookScreen()
+                          : const Padding(
+                              padding: EdgeInsets.only(
+                                top: _restoreZoneHeight,
+                              ),
+                              child: SongbookScreen(),
+                            ),
+                    ),
                   ],
                 ),
-                // Discreet semi-transparent restore icon while collapsed.
+                // Discreet semi-transparent restore icon in the top-right
+                // corner, right above the alphabet bar while collapsed.
                 if (!_appBarVisible)
                   Positioned(
                     top: 0.0,
-                    left: 0.0,
+                    right: 0.0,
                     child: IconButton(
                       tooltip: 'Pokaż górny pasek',
                       visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: _restoreButtonSize,
+                        height: _restoreButtonSize,
+                      ),
                       onPressed: _showAppBar,
                       icon: const Icon(
                         Icons.visibility,
@@ -125,17 +157,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  /// The collapsible top app bar: profile title, network badge, `+` and
-  /// Settings actions plus the eye icon that hides it.
+  /// The collapsible top app bar: the network status badge on the left, the
+  /// profile title in the center and the `+`, Settings and hide actions on
+  /// the right.
   Widget _buildAppBar(AsyncValue<MusicianProfileEntity?> profileAsync) {
     return AppBar(
       centerTitle: true,
-      leading: IconButton(
-        tooltip: 'Zwiń górny pasek',
-        visualDensity: VisualDensity.compact,
-        icon: const Icon(Icons.visibility_off, size: 18),
-        onPressed: _hideAppBar,
-      ),
+      // Discreet network badge: green while hosting ("Master (n)") or
+      // connected to a master; tapping opens the network screen.
+      leading: const _NetworkBadgeAction(),
       title: profileAsync.when(
         data: (profile) => Text(
           profile == null ? 'Śpiewnik' : '${profile.name} • ${profile.role}',
@@ -144,21 +174,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         error: (error, stack) => const Text('Śpiewnik'),
       ),
       actions: [
-        // Discrete network badge: green while hosting ("Master (n)") or
-        // connected to a master; tapping opens the network screen.
-        const _NetworkBadgeAction(),
         // Create a new song from scratch; the editor opens on '/song/new'.
         IconButton(
           tooltip: 'Nowy utwór',
           icon: const Icon(Icons.add),
           onPressed: () => context.push('/song/new'),
         ),
-        // Only the settings action remains: profile switching, font size,
-        // import and song deletion all live in the settings screen now.
+        // Profile switching, font size, import and song deletion all live
+        // in the settings screen now.
         IconButton(
           tooltip: 'Ustawienia',
           icon: const Icon(Icons.settings),
           onPressed: () => context.push('/settings'),
+        ),
+        // Last action on the right: hides the app bar.
+        IconButton(
+          tooltip: 'Zwiń górny pasek',
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.visibility_off, size: 18),
+          onPressed: _hideAppBar,
         ),
       ],
     );

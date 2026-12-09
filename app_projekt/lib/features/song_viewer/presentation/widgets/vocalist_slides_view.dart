@@ -9,16 +9,18 @@ import 'package:app_projekt/features/song_viewer/presentation/providers/live_fol
 import 'package:app_projekt/features/song_viewer/presentation/stage_edit_gate.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/lyrics_text.dart';
 
-/// Vocalist view: one slide at a time with six full-screen touch zones
-/// overlaid on top of the slide content.
+/// Vocalist view: one slide at a time with five touch zones overlaid on top
+/// of the slide content, split vertically as 1/4 | 1/2 | 1/4.
 ///
-/// Zones:
-/// 1. Top-left corner (110x90)  -> jump to slide 1.
-/// 2. Top-right corner (110x90) -> toggle the black screen.
-/// 3. Bottom bar (full width, 72px high) -> back to the songbook.
-/// 4. Left half (middle band)   -> previous slide.
-/// 5. Right half (middle band)  -> next slide.
-/// 6. Long press anywhere in the middle band -> open the song editor.
+/// Zones (song view):
+/// 1. Top band, left half   -> back to the songbook.
+/// 2. Top band, right half  -> jump to slide 1.
+/// 3. Middle band, left half  -> previous slide; long press opens the editor.
+/// 4. Middle band, right half -> next slide; long press opens the editor.
+/// 5. Bottom band (full width) -> enable the black screen.
+///
+/// Zones (blackout): the screen splits into two equal halves — the left one
+/// goes back to the songbook, the right one restores the current song.
 class VocalistSlidesView extends ConsumerStatefulWidget {
   final List<String> slides;
 
@@ -36,19 +38,20 @@ class VocalistSlidesView extends ConsumerStatefulWidget {
 }
 
 class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
-  static const double _cornerWidth = 110;
-  static const double _cornerHeight = 90;
-  static const double _bottomBarHeight = 72;
+  /// Vertical share of the screen taken by the top and bottom touch bands
+  /// (the middle band gets the remaining half).
+  static const int _bandFlex = 1;
+  static const int _middleFlex = 2;
 
   int _currentSlideIndex = 0;
   bool _isBlackout = false;
   bool _fontMenuOpen = false;
 
   void _goToFirstSlide() {
+    HapticFeedback.selectionClick();
     if (_currentSlideIndex != 0) {
       setState(() => _currentSlideIndex = 0);
       _publishSlideIfMaster(0);
-      HapticFeedback.selectionClick();
     }
   }
 
@@ -78,9 +81,24 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
     }
   }
 
-  void _toggleBlackout() {
-    setState(() => _isBlackout = !_isBlackout);
+  void _enableBlackout() {
+    setState(() => _isBlackout = true);
     HapticFeedback.mediumImpact();
+  }
+
+  void _disableBlackout() {
+    setState(() => _isBlackout = false);
+    HapticFeedback.mediumImpact();
+  }
+
+  /// Safe exit even when the master force-opened this song: with nothing to
+  /// pop, fall back to the songbook at /home.
+  void _goToSongbook() {
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/home');
+    }
   }
 
   void _openEditor() {
@@ -121,6 +139,11 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
     final index = _currentSlideIndex.clamp(0, slides.length - 1);
     final slideText = slides[index];
 
+    // The bottom band (blackout zone) takes a quarter of the screen: AUTO
+    // mode keeps the lyrics clear of it via the reserved bottom space.
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    final bottomReserve = screenHeight * (_bandFlex / (_bandFlex + _middleFlex + _bandFlex));
+
     return ColoredBox(
       color: const Color(0xFF0D0D0D),
       child: Stack(
@@ -132,97 +155,137 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
               child: Center(
                 child: LyricsText(
                   text: slideText,
-                  // Bottom margin leaves room for the slide counter in the
-                  // bottom-right corner; AUTO mode fits both dimensions.
+                  // AUTO mode fits both dimensions against the shrunken area.
                   padding: const EdgeInsets.symmetric(horizontal: 24),
-                  bottomReserve: _bottomBarHeight + 28,
+                  bottomReserve: bottomReserve,
                 ),
               ),
             ),
-            Positioned(
-              right: 12,
-              bottom: 12,
-              child: Text(
-                'Slajd ${index + 1} / ${slides.length}',
-                style: const TextStyle(color: Color(0xFFB0B0B0), fontSize: 13),
+            // Slide counter kept well inside the safe area so the rounded
+            // screen corners never clip it.
+            SafeArea(
+              child: Align(
+                alignment: Alignment.bottomRight,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 28, bottom: 16),
+                  child: Text(
+                    'Slajd ${index + 1} / ${slides.length}',
+                    style: const TextStyle(
+                      color: Color(0xFFB0B0B0),
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
               ),
             ),
-            _buildFontMenu(),
           ],
 
-          // Touch zones. Always present: in blackout mode the center taps
-          // restore the content.
-          //
-          // 1. Top-left corner -> jump back to slide 1.
-          _buildCornerZone(
-            alignment: Alignment.topLeft,
-            onTap: _isBlackout ? _toggleBlackout : _goToFirstSlide,
-          ),
-          // 2. Top-right corner -> toggle the black screen.
-          _buildCornerZone(
-            alignment: Alignment.topRight,
-            onTap: _toggleBlackout,
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: _bottomBarHeight,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              // Safe exit even when the master force-opened this song: with
-              // nothing to pop, fall back to the songbook at /home.
-              onTap: () =>
-                  context.canPop() ? context.pop() : context.go('/home'),
-              child: const SizedBox.expand(),
-            ),
-          ),
-          Positioned(
-            left: 0,
-            top: _cornerHeight,
-            bottom: _bottomBarHeight,
-            width: MediaQuery.sizeOf(context).width / 2,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _isBlackout ? _toggleBlackout : _previousSlide,
-              onLongPress: _isBlackout ? null : _openEditor,
-              child: const SizedBox.expand(),
-            ),
-          ),
-          Positioned(
-            right: 0,
-            top: _cornerHeight,
-            bottom: _bottomBarHeight,
-            width: MediaQuery.sizeOf(context).width / 2,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _isBlackout ? _toggleBlackout : _nextSlide,
-              onLongPress: _isBlackout ? null : _openEditor,
-              child: const SizedBox.expand(),
-            ),
-          ),
+          // Touch zones: five bands in the song view, two halves in blackout.
+          if (_isBlackout)
+            _buildBlackoutZones()
+          else
+            _buildTouchZones(),
+
+          // Font-size menu on top of everything so it stays tappable.
+          if (!_isBlackout) _buildFontMenu(),
         ],
       ),
     );
   }
 
-  Widget _buildCornerZone({
-    required Alignment alignment,
-    required VoidCallback onTap,
-  }) {
-    return Align(
-      alignment: alignment,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: const SizedBox(width: _cornerWidth, height: _cornerHeight),
-      ),
+  /// Five touch zones in vertical proportions 1/4 | 1/2 | 1/4. The Column
+  /// re-lays out on every window resize, so the zones always track the
+  /// current screen size.
+  Widget _buildTouchZones() {
+    return Column(
+      children: [
+        // Top band (1/4): left half goes back to the songbook, right half
+        // jumps to slide 1.
+        Expanded(
+          flex: _bandFlex,
+          child: Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _goToSongbook,
+                  child: const SizedBox.expand(),
+                ),
+              ),
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _goToFirstSlide,
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        // Middle band (1/2): previous/next slide; long press opens the
+        // editor (respecting the stage-edit lock).
+        Expanded(
+          flex: _middleFlex,
+          child: Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _previousSlide,
+                  onLongPress: _openEditor,
+                  child: const SizedBox.expand(),
+                ),
+              ),
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _nextSlide,
+                  onLongPress: _openEditor,
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        // Bottom band (1/4, full width): enable the black screen.
+        Expanded(
+          flex: _bandFlex,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _enableBlackout,
+            child: const SizedBox.expand(),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Two equal touch halves shown while the blackout is on: the left one
+  /// returns to the songbook, the right one restores the current song.
+  Widget _buildBlackoutZones() {
+    return Row(
+      children: [
+        Expanded(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _goToSongbook,
+            child: const SizedBox.expand(),
+          ),
+        ),
+        Expanded(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _disableBlackout,
+            child: const SizedBox.expand(),
+          ),
+        ),
+      ],
     );
   }
 
   /// Discrete semi-transparent font-size icon centered at the very top of
-  /// the safe area, between the two corner touch zones, so it never
-  /// conflicts with "back to slide 1" or the black screen.
+  /// the safe area, between the two top touch zones, so it never conflicts
+  /// with "back to songbook" or "jump to slide 1".
   Widget _buildFontMenu() {
     final modeAsync = ref.watch(songFontSizeModeProvider);
 

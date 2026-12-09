@@ -41,6 +41,11 @@ class LyricsText extends ConsumerWidget {
           error: (_, _) => SongFontSizeMode.medium,
         );
 
+    // Reading the screen size here makes this widget rebuild directly on
+    // window resizes, so AUTO mode re-fits immediately even in layouts
+    // whose constraints do not change on their own.
+    final screenSize = MediaQuery.sizeOf(context);
+
     return LayoutBuilder(
       builder: (context, constraints) {
         // A horizontal scroller (or unbounded layout) must not constrain
@@ -54,7 +59,7 @@ class LyricsText extends ConsumerWidget {
             padding.vertical + (horizontal ? 0.0 : bottomReserve);
         final maxHeight = constraints.maxHeight.isFinite
             ? math.max(0.0, constraints.maxHeight - reservedHeight)
-            : 800.0;
+            : math.max(0.0, screenSize.height - reservedHeight);
 
         final fixedSize = mode.fixedSize;
         final fontSize = fixedSize ?? _autoFit(text, maxWidth, maxHeight);
