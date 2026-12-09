@@ -16,3 +16,8 @@
 
 ## Riverpod 3.5
 - W Riverpod 3.5 nie używamy `StateProvider` ani `.valueOrNull` — używamy `NotifierProvider` oraz `.value` / `.when(...)`.
+
+## Ochrona kontekstu (Claude Code)
+- Nigdy nie czytaj plików generowanych (`*.g.dart`, `*.freezed.dart`) ani zawartości katalogów `build/`, `.dart_tool/`.
+- Przy czytaniu dużych plików źródłowych (>300 linii) zawsze używaj parametrów `offset` i `limit` (maksymalnie 250 linii na raz).
+- Przy poleceniach `Bash` ograniczaj długie logi (np. `| tail -n 50`).

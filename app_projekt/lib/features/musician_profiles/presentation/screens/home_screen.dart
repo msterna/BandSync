@@ -7,17 +7,17 @@ import 'package:app_projekt/features/network/presentation/providers/network_prov
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
 import 'package:app_projekt/features/songs/presentation/screens/songbook_screen.dart';
 
-/// Main app screen: hosts the [SongbookScreen] and shows an active-profile
-/// badge plus a single settings action in the app bar. The settings screen
-/// gathers profile management, font-size preferences, presentation import
-/// and database maintenance.
+/// Main app screen: hosts the [SongbookScreen] and shows the network badge,
+/// the `+` (new song) and Settings actions on the left side of the app bar.
+/// The settings screen gathers profile management, font-size preferences,
+/// presentation import and database maintenance.
 ///
-/// The top app bar (profile name, network status, `+` and Settings) can be
-/// collapsed with the discreet eye icon at the far right of its actions,
-/// freeing the vertical space for the songbook. While hidden, a
-/// semi-transparent eye icon in the top-right corner — right above the
-/// alphabet bar — and a downward drag from the top screen edge bring it
-/// back.
+/// The top app bar (network badge, `+` and Settings on the left, profile
+/// title in the center) can be collapsed with the discreet eye icon — the
+/// only action on the right — freeing the vertical space for the songbook.
+/// While hidden, a semi-transparent eye icon in the top-right corner, aligned
+/// with the alphabet bar's letters, and a downward drag from the top screen
+/// edge bring it back.
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
@@ -50,6 +50,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   /// sits inside it, right above the alphabet bar's top edge.
   static const double _restoreZoneHeight =
       _restoreButtonSize + _restoreButtonGap;
+
+  /// Width of the alphabet bar strip (mirrors `_barWidth` in
+  /// `alphabet_bar.dart`); the restore button spans exactly this width so
+  /// its icon shares one vertical axis with the letters A-Z.
+  static const double _alphabetBarWidth = 28.0;
+
+  /// Right inset (px) of the alphabet bar from the screen edge (mirrors the
+  /// right padding of its column in `songbook_screen.dart`); the restore
+  /// button uses the same offset.
+  static const double _alphabetBarRightInset = 6.0;
+
+  /// Width reserved for the leading actions row: the network badge (up to
+  /// ~113 px with the widest "Master (n)" label) plus the `+` and Settings
+  /// icon buttons (48 px each). AppBar clamps `leading` to this width, so
+  /// it must fit the whole row or the rightmost icon gets clipped.
+  static const double _leadingActionsWidth = 216.0;
 
   void _hideAppBar() => setState(() => _appBarVisible = false);
 
@@ -128,24 +144,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ],
                 ),
                 // Discreet semi-transparent restore icon in the top-right
-                // corner, right above the alphabet bar while collapsed.
+                // corner, right above the alphabet bar while collapsed. It
+                // mirrors the bar's width and right inset so the icon sits
+                // on the same vertical axis as the letters A-Z.
                 if (!_appBarVisible)
                   Positioned(
                     top: 0.0,
-                    right: 0.0,
-                    child: IconButton(
-                      tooltip: 'Pokaż górny pasek',
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(
-                        width: _restoreButtonSize,
-                        height: _restoreButtonSize,
-                      ),
-                      onPressed: _showAppBar,
-                      icon: const Icon(
-                        Icons.visibility,
-                        size: 18,
-                        color: Color(0x99EDEDED),
+                    right: _alphabetBarRightInset,
+                    child: SizedBox(
+                      width: _alphabetBarWidth,
+                      height: _restoreButtonSize,
+                      child: IconButton(
+                        tooltip: 'Pokaż górny pasek',
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: _alphabetBarWidth,
+                          height: _restoreButtonSize,
+                        ),
+                        onPressed: _showAppBar,
+                        icon: const Icon(
+                          Icons.visibility,
+                          size: 18,
+                          color: Color(0x99EDEDED),
+                        ),
                       ),
                     ),
                   ),
@@ -157,15 +179,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  /// The collapsible top app bar: the network status badge on the left, the
-  /// profile title in the center and the `+`, Settings and hide actions on
-  /// the right.
+  /// The collapsible top app bar: the network badge, `+` and Settings on the
+  /// left, the profile title in the center and the hide (eye) action alone
+  /// on the right.
   Widget _buildAppBar(AsyncValue<MusicianProfileEntity?> profileAsync) {
     return AppBar(
       centerTitle: true,
-      // Discreet network badge: green while hosting ("Master (n)") or
-      // connected to a master; tapping opens the network screen.
-      leading: const _NetworkBadgeAction(),
+      // AppBar clamps `leading` to a fixed-width box; reserve enough room
+      // for the whole row so no action gets clipped.
+      leadingWidth: _leadingActionsWidth,
+      leading: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Discreet network badge: green while hosting ("Master (n)") or
+          // connected to a master; tapping opens the network screen.
+          _NetworkBadgeAction(),
+          // Create a new song from scratch; the editor opens on '/song/new'.
+          _NewSongAction(),
+          // Profile switching, font size, import and song deletion all live
+          // in the settings screen now.
+          _SettingsAction(),
+        ],
+      ),
       title: profileAsync.when(
         data: (profile) => Text(
           profile == null ? 'Śpiewnik' : '${profile.name} • ${profile.role}',
@@ -174,20 +209,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         error: (error, stack) => const Text('Śpiewnik'),
       ),
       actions: [
-        // Create a new song from scratch; the editor opens on '/song/new'.
-        IconButton(
-          tooltip: 'Nowy utwór',
-          icon: const Icon(Icons.add),
-          onPressed: () => context.push('/song/new'),
-        ),
-        // Profile switching, font size, import and song deletion all live
-        // in the settings screen now.
-        IconButton(
-          tooltip: 'Ustawienia',
-          icon: const Icon(Icons.settings),
-          onPressed: () => context.push('/settings'),
-        ),
-        // Last action on the right: hides the app bar.
+        // The only action on the right: hides the app bar.
         IconButton(
           tooltip: 'Zwiń górny pasek',
           visualDensity: VisualDensity.compact,
@@ -228,6 +250,36 @@ class _NetworkBadgeAction extends ConsumerWidget {
           style: const TextStyle(fontSize: 12.0),
         ),
       ),
+    );
+  }
+}
+
+/// App-bar action that creates a new song from scratch; the editor opens on
+/// '/song/new'.
+class _NewSongAction extends StatelessWidget {
+  const _NewSongAction();
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: 'Nowy utwór',
+      icon: const Icon(Icons.add),
+      onPressed: () => context.push('/song/new'),
+    );
+  }
+}
+
+/// App-bar action that opens the settings screen: profile switching, font
+/// size, import and song deletion all live there now.
+class _SettingsAction extends StatelessWidget {
+  const _SettingsAction();
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: 'Ustawienia',
+      icon: const Icon(Icons.settings),
+      onPressed: () => context.push('/settings'),
     );
   }
 }
