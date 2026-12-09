@@ -1,23 +1,62 @@
-# Zadanie zakończone
+# BandSync — Prompter Sceniczny i Synchronizator Zespołu
 
-Zaimplementowano wszystkie wymagane poprawki zgodnie z instrukcjami:
+**BandSync** to aplikacja Flutter dla zespołów muzycznych: sceniczny podgląd tekstu i akordów (prompter) z osobnym układem widoku dla każdej roli muzyka, śpiewnik z wyszukiwarką pełnotekstową oraz synchronizacja ustaw i notatek przez lokalną sieć Wi-Fi (bez internetu i chmury).
 
-## 1. Poprawka jednej instancji bazy Drift
-- Usunięto zduplikowany `databaseProvider` z `lib/features/songs/data/providers/song_providers.dart`
-- Zaktualizowano importy, aby korzystać z wspólnego `appDatabaseProvider` z `lib/core/database/database_provider.dart`
+Pełna specyfikacja funkcjonalna: [SPECYFIKACJA.md](SPECYFIKACJA.md).
 
-## 2. Poprawki ekranu Śpiewnika
-- Usunięto zduplikowany nagłówek „Śpiewnik” z `HomeScreen`
-- Zamieniono wyszukiwanie z lupki na stały baner/pole wyszukiwania na górze ekranu, które filtruje piosenki w locie podczas wpisywania (najpierw dopasowania po tytule i tytule alternatywnym, poniżej po tekście utworu)
-- Zamieniono poziomy pasek liter na szachownicę (siatkę) liter przy użyciu `GridView` z dużymi, wygodnymi kafelkami liter
-- Naprawiono przycisk „Zmień profil”, aby poprawnie przenosił z powrotem do `ProfileSelectionScreen` przez `GoRouter`
+## Kluczowe funkcje
 
-## 3. Widok piosenki (`SongViewerScreen`)
-- Stworzono nowy ekran `SongViewerScreen`, który otwiera się po kliknięciu dowolnego utworu
-- Zastosowano domyślny ciemny motyw sceniczny (`#0D0D0D` tło, `#EDEDED` tekst, `#FFB74D` akordy) oraz `wakelock_plus`
-- Dostosowano widok do aktywnej roli z profilu muzyka:
-  - **Wokalista:** czysty tekst podzielony na slajdy/zwrotki bez akordów
-  - **Instrumentalista:** wybór zestawu akordów (`chord_sets` z tonacją i kapodastrem), zachowanie **100% białych znaków i spacji** wyłącznie w czcionce **`monospace`**, notatki muzyka oraz 5 trybów rozmiaru czcionki
-  - **Perkusista:** duży podgląd tempa (BPM), metrum, struktury utworu oraz notatek
+- **Widok zależny od roli profilu muzyka:**
+  - **Wokalista** — tryb slajdowy bez `AppBar`, skalowanie tekstu w 2D (`AUTO`) w czasie rzeczywistym i 6 stref dotyku (1. slajd, czarny ekran, powrót do Śpiewnika, poprzedni/następny slajd, LongPress → edytor).
+  - **Instrumentalista** — 3 przesuwane karty `Tekst ← Akordy → Notatki` ze startem na karcie środkowej; przełączniki widoczności `Tonacja`/`Capo`/zakładek per profil.
+  - **Perkusista** — 3 karty `Tekst ← Metronom → Notatki` z dużym odczytem BPM, metrum i lampką pulsującą w tempie.
+- **Śpiewnik:** zwijany `AppBar`, wyszukiwarka 2-stopniowa (tytuły/alternatywy/tagi → treść) z podglądem trafionej linijki tekstu, szachownica liter i boczny pasek szybkiego przewijania ze skokiem `#` do tagów.
+- **Wiele zestawów akordów na utwór** z przypisaniem domyślnego zestawu do profili; brak transpozycji; 100% zachowanie białych znaków w czcionce `monospace`.
+- **Sieć Wi-Fi (Master/Klient):** serwer na `shelf_web_socket` z rozgłoszeniem mDNS (`bonsoir`), klient z historią zapisanych serwerów, śledzenie na żywo (utwór i slajd) oraz dwukierunkowa synchronizacja lokalnej bazy SQLite z ekranem diff dla konfliktów.
+- **Edytor i import:** tytuły alternatywne, tagi, notatki per profil, import `.pptx`/`.ppsx`, ZIP `.txt` (format Funtownika) i `.json`.
+- **Wiele profili muzyków** na jednym instrumencie (np. „Gitara 1”, „Gitara 2”), każdy ze własnymi notatkami i przełącznikami widoku.
 
-Wszystkie główne funkcjonalności zostały zaimplementowane zgodnie z wymaganiami specyfikacji projektu.
+## Stack technologiczny
+
+| Warstwa | Technologia |
+|---|---|
+| Framework | Flutter 3.x, Material 3, Dart (null-safe) |
+| Architektura | feature-first (`features/<nazwa>/{data,domain,presentation}`) |
+| Stan | `flutter_riverpod` 3.5 (`NotifierProvider` + `AsyncValue.when`) |
+| Nawigacja | `go_router` |
+| Baza danych | `drift` (SQLite), schemat **v3**; na Web przez WASM (`sqlite3_wasm`, worker `drift_worker.js`) |
+| Sieć | `shelf` + `shelf_web_socket` (Master), `bonsoir` (mDNS `_bandsync._tcp`), `web_socket_channel` |
+| Pozostałe | `wakelock_plus`, `file_picker`, `archive`, `xml`, `uuid`, `freezed`, `shared_preferences` |
+
+## Struktura projektu
+
+```
+app-projekt/
+├── SPECYFIKACJA.md          # pełna specyfikacja funkcjonalna
+├── README.md
+└── app_projekt/
+    ├── lib/
+    │   ├── core/             # baza danych (Drift v3), motywy, usługi, stałe
+    │   ├── shared/           # wspólne widgety
+    │   └── features/         # songs, song_viewer, song_editor,
+    │                         # musician_profiles, network, settings, backup, import
+    ├── web/                  # support Web: drift_worker.js + sqlite3.wasm
+    └── pubspec.yaml
+```
+
+## Uruchomienie
+
+```bash
+cd app_projekt
+flutter pub get
+dart run build_runner build --delete-conflicting-outputs   # generowanie kodu Drift/freezed
+flutter run            # lub: flutter run -d chrome (Web)
+```
+
+Szybki test statyczny:
+
+```bash
+flutter analyze
+```
+
+Wymagany Flutter 3.x; do pracy sieciowej urządzenia muszą znajdować się w tej samej sieci Wi-Fi (na macOS/iOS zezwól na mDNS/Bonjour).
