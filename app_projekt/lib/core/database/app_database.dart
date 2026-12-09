@@ -1,7 +1,7 @@
 import 'package:drift/drift.dart';
-import 'package:drift/native.dart';
-import 'package:path_provider/path_provider.dart';
-import 'dart:io';
+
+import 'open_connection_io.dart'
+    if (dart.library.js_interop) 'open_connection_web.dart' as open_connection;
 
 part 'app_database.g.dart';
 
@@ -19,16 +19,12 @@ part 'app_database.g.dart';
 class AppDatabase extends _$AppDatabase {
   /// Accepts an optional [executor] so tests (and in-memory databases) can
   /// bypass the real on-disk SQLite file.
+  ///
+  /// The default executor is chosen per platform via conditional import:
+  /// `NativeDatabase` backed by a file on native platforms, and the WASM
+  /// build of SQLite (drift worker + `sqlite3.wasm`) on the web.
   AppDatabase([QueryExecutor? executor])
-      : super(executor ?? _openConnection());
-
-  static LazyDatabase _openConnection() {
-    return LazyDatabase(() async {
-      final dbFolder = await getApplicationDocumentsDirectory();
-      final file = File('${dbFolder.path}/db.sqlite');
-      return NativeDatabase(file);
-    });
-  }
+      : super(executor ?? open_connection.openConnection());
 
   @override
   int get schemaVersion => 3;
