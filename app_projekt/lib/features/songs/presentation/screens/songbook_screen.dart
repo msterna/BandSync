@@ -200,8 +200,9 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
           ),
         ),
         // Right column: fixed-width alphabet bar stretched to the full
-        // screen height (top next to the search banner, 12 px above the
-        // bottom edge). While the home app bar is collapsed, a discreet
+        // screen height (top next to the search banner, 32 px above the
+        // bottom edge so the `#` letter survives the rounded screen
+        // corners). While the home app bar is collapsed, a discreet
         // restore eye sits at the very top of this column — above letter A,
         // centered on the bar's vertical axis (28 px wide, like the bar).
         SizedBox(
@@ -233,7 +234,7 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
                 ),
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(4.0, 8.0, 6.0, 12.0),
+                  padding: const EdgeInsets.fromLTRB(4.0, 8.0, 6.0, 32.0),
                   child: AlphabetBar(
                     activeLetters: activeLetters,
                     onLetterTap: _scrollToLetter,

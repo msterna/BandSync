@@ -7,9 +7,11 @@ import 'package:app_projekt/features/song_viewer/presentation/providers/font_siz
 /// Renders a block of lyrics (or chords) with the active font-size mode.
 ///
 /// In AUTO mode the largest font that fits the available space is computed
-/// with a [TextPainter] binary search, so the text never needs scrolling.
-/// When [horizontal] is set the block keeps [Text.softWrap] disabled
-/// (chords: exact whitespace) and scrolls horizontally instead.
+/// with a [TextPainter] binary search against the card window measured by
+/// the outer [LayoutBuilder] (above the scroll views), so the font fits the
+/// visible card instead of growing beyond it. When [horizontal] is set the
+/// block keeps [Text.softWrap] disabled (chords: exact whitespace) and
+/// scrolls horizontally only as a safety net.
 class LyricsText extends ConsumerWidget {
   final String text;
   final Color color;
@@ -31,6 +33,15 @@ class LyricsText extends ConsumerWidget {
     this.bottomReserve = 0,
   });
 
+  /// Upper bound of the AUTO binary search.
+  static const double _maxAutoSize = 96.0;
+
+  /// Readable lower bounds for AUTO: very long pieces stay scrollable
+  /// instead of shrinking below legibility (14 px continuous text,
+  /// 13 px monospace chord sheets).
+  static const double _minAutoSize = 14.0;
+  static const double _minAutoChordsSize = 13.0;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref
@@ -48,21 +59,33 @@ class LyricsText extends ConsumerWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        // A horizontal scroller (or unbounded layout) must not constrain
-        // the width: the text block then only has to fit the height.
-        final maxWidth = horizontal || !constraints.maxWidth.isFinite
-            ? double.infinity
-            : constraints.maxWidth;
-        // AUTO must fit both dimensions: the available height shrinks by the
-        // vertical padding and the reserved bottom space.
+        // Card window: the actual size available above the scroll views.
+        // Falls back to the screen size only when the parent hands out an
+        // unbounded axis (e.g. a surrounding scroll view).
+        final viewportWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : screenSize.width;
+        final viewportHeight = constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : screenSize.height;
+
+        // The text box lives inside [padding]; AUTO must fit both
+        // dimensions of that box, and non-horizontal layouts must also
+        // stay clear of the reserved bottom space.
+        final boxWidth =
+            math.max(0.0, viewportWidth - padding.horizontal);
         final reservedHeight =
             padding.vertical + (horizontal ? 0.0 : bottomReserve);
-        final maxHeight = constraints.maxHeight.isFinite
-            ? math.max(0.0, constraints.maxHeight - reservedHeight)
-            : math.max(0.0, screenSize.height - reservedHeight);
+        final boxHeight = math.max(0.0, viewportHeight - reservedHeight);
 
         final fixedSize = mode.fixedSize;
-        final fontSize = fixedSize ?? _autoFit(text, maxWidth, maxHeight);
+        final fontSize = fixedSize ??
+            _autoFit(
+              text: text,
+              maxWidth: boxWidth,
+              maxHeight: boxHeight,
+              monospace: monospace,
+            );
 
         final style = TextStyle(
           fontSize: fontSize,
@@ -101,16 +124,32 @@ class LyricsText extends ConsumerWidget {
     );
   }
 
-  /// Finds the largest font size (12–96) that renders the whole block inside
-  /// the available width and height (binary search with [TextPainter]).
+  /// Finds the largest font size (in the readable range, up to
+  /// [_maxAutoSize]) that renders the whole block inside the given 2D box
+  /// (binary search with [TextPainter]).
   ///
   /// A size is accepted only when BOTH hold:
   ///  * the widest single line measured without any width limit
   ///    (`maxWidth: double.infinity`) fits [maxWidth], so no line is forced
-  ///    to wrap into a shorter-but-taller shape, and
+  ///    to wrap into a shorter-but-taller shape (chords: no line crosses the
+  ///    viewport width at 100% preserved whitespace), and
   ///  * the full multi-line block laid out at [maxWidth] has
-  ///    `textPainter.height <= maxHeight`.
-  static double _autoFit(String text, double maxWidth, double maxHeight) {
+  ///    `textPainter.height <= maxHeight` (chords: the line count fits the
+  ///    viewport height).
+  ///
+  /// The result is clamped to a readable minimum ([_minAutoSize], or
+  /// [_minAutoChordsSize] for monospace chord sheets): very long pieces
+  /// stay scrollable instead of shrinking below legibility.
+  static double _autoFit({
+    required String text,
+    required double maxWidth,
+    required double maxHeight,
+    required bool monospace,
+  }) {
+    final minSize = monospace ? _minAutoChordsSize : _minAutoSize;
+
+    if (maxWidth <= 0 || maxHeight <= 0) return minSize;
+
     bool fits(double size) {
       final style = TextStyle(fontSize: size, height: 1.35);
 
@@ -121,21 +160,21 @@ class LyricsText extends ConsumerWidget {
       )..layout(maxWidth: double.infinity);
       if (natural.width > maxWidth) return false;
 
-      // Total height of the wrapped multi-line block at the available width.
+      // Total height of the block at the available width. For monospace
+      // chords the width check above already guarantees that no line
+      // wraps, so the height is (line count) x line height.
       final block = TextPainter(
         text: TextSpan(text: text, style: style),
         textDirection: TextDirection.ltr,
-      )..layout(maxWidth: maxWidth);
+      )..layout(maxWidth: monospace ? double.infinity : maxWidth);
       return block.height <= maxHeight;
     }
 
-    const double minSize = 12;
-    const double maxSize = 96;
-    if (fits(maxSize)) return maxSize;
+    if (fits(_maxAutoSize)) return _maxAutoSize;
     if (!fits(minSize)) return minSize;
 
     var low = minSize;
-    var high = maxSize;
+    var high = _maxAutoSize;
     for (var i = 0; i < 12; i++) {
       final mid = (low + high) / 2;
       if (fits(mid)) {
@@ -144,6 +183,6 @@ class LyricsText extends ConsumerWidget {
         high = mid;
       }
     }
-    return math.min(low, maxSize);
+    return math.min(low, _maxAutoSize);
   }
 }

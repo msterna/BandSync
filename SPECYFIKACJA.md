@@ -70,7 +70,7 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 - **Brak automatycznej transpozycji:** każdy zestaw akordów zapisywany niezależnie przez użytkownika.
 - **Wiele zestawów akordów (`chord_sets`):** dowolna liczba zestawów na piosenkę; w edytorze każdy zestaw można przypisać jako **domyślny dla wybranych profili** (wielokrotny wybór chipów profili → `defaultProfileIds`).
 - **Zachowanie białych znaków:** w sekcji `chords` wszystkie spacje, wcięcia i przełamania linii zachowane co do znaku (wyłącznie czcionka `monospace`, zero normalizacji).
-- **5 trybów rozmiaru czcionki:** `AUTO` (oblicza maksymalny rozmiar w 2D — szerokość i wysokość — na bieżąco, bez przewijania), `MAŁA`, `ŚREDNIA`, `DUŻA`, `BARDZO DUŻA`. Wybór zapisywany i współdzielony między wszystkimi widokami.
+- **5 trybów rozmiaru czcionki:** `AUTO` (oblicza maksymalny rozmiar w 2D — szerokość i wysokość — na bieżąco, bez przewijania; dla bardzo długich utworów obowiązuje minimum czytelności: 14 px tekst ciągły, 13 px akordy — tekst pozostaje przewijalny), `MAŁA`, `ŚREDNIA`, `DUŻA`, `BARDZO DUŻA`. Wybór zapisywany i współdzielony między wszystkimi widokami.
 - **Blokada wygaszania ekranu:** `wakelock_plus` aktywny w widoku piosenki.
 - **Motywy kolorystyczne:** konfigurowalne palety (`AppColorScheme`). Domyślnie: złamana biel `#EDEDED` na głębokiej czerni `#0D0D0D`, akordy `#FFB74D`.
 - **Globalna blokada edycji scenicznej:** przełącznik w Ustawieniach (`stageEditLockProvider`) blokuje otwieranie Edytora z widoku piosenki (LongPress) — komunikat „Edycja zablokowana w Ustawieniach”.
