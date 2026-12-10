@@ -15,9 +15,11 @@ import 'package:app_projekt/features/songs/presentation/screens/songbook_screen.
 /// The top app bar (network badge, `+` and Settings on the left, profile
 /// title in the center) can be collapsed with the discreet eye icon — the
 /// only action on the right — freeing the vertical space for the songbook.
-/// While hidden, a semi-transparent eye icon in the top-right corner, aligned
-/// with the alphabet bar's letters, and a downward drag from the top screen
-/// edge bring it back.
+/// The songbook itself always starts at the very top of the safe area, so
+/// collapsing the app bar moves the search bar to the top edge. While
+/// hidden, a semi-transparent eye icon sits at the top of the songbook's
+/// alphabet-bar column (above letter A) and a downward drag from the top
+/// screen edge brings the app bar back.
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
@@ -38,28 +40,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   /// Travel distance (px) of the downward drag that re-opens the app bar.
   static const double _pullThreshold = 48.0;
-
-  /// Size of the restore (eye) button shown while the app bar is collapsed.
-  static const double _restoreButtonSize = 36.0;
-
-  /// Vertical gap (px) between the restore button and the top of the
-  /// alphabet bar, so the two never share a tap.
-  static const double _restoreButtonGap = 12.0;
-
-  /// Space reserved above the songbook while collapsed: the restore button
-  /// sits inside it, right above the alphabet bar's top edge.
-  static const double _restoreZoneHeight =
-      _restoreButtonSize + _restoreButtonGap;
-
-  /// Width of the alphabet bar strip (mirrors `_barWidth` in
-  /// `alphabet_bar.dart`); the restore button spans exactly this width so
-  /// its icon shares one vertical axis with the letters A-Z.
-  static const double _alphabetBarWidth = 28.0;
-
-  /// Right inset (px) of the alphabet bar from the screen edge (mirrors the
-  /// right padding of its column in `songbook_screen.dart`); the restore
-  /// button uses the same offset.
-  static const double _alphabetBarRightInset = 6.0;
 
   /// Width reserved for the leading actions row: the network badge (up to
   /// ~113 px with the widest "Master (n)" label) plus the `+` and Settings
@@ -115,62 +95,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             onPointerMove: (event) => _handlePullMove(rootContext, event.position),
             onPointerUp: (_) => _pullStartDy = null,
             onPointerCancel: (_) => _pullStartDy = null,
-            child: Stack(
+            child: Column(
               children: [
-                Column(
-                  children: [
-                    // Smooth collapse/expand of the whole top app bar.
-                    AnimatedSize(
-                      duration: const Duration(milliseconds: 250),
-                      curve: Curves.easeInOut,
-                      alignment: Alignment.topCenter,
-                      child: _appBarVisible
-                          ? _buildAppBar(profileAsync)
-                          : const SizedBox.shrink(),
-                    ),
-                    // While collapsed, reserve space above the songbook so
-                    // the restore eye sits above the alphabet bar's top
-                    // edge with a clear gap before the first letter.
-                    Expanded(
-                      child: _appBarVisible
-                          ? const SongbookScreen()
-                          : const Padding(
-                              padding: EdgeInsets.only(
-                                top: _restoreZoneHeight,
-                              ),
-                              child: SongbookScreen(),
-                            ),
-                    ),
-                  ],
+                // Smooth collapse/expand of the whole top app bar.
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 250),
+                  curve: Curves.easeInOut,
+                  alignment: Alignment.topCenter,
+                  child: _appBarVisible
+                      ? _buildAppBar(profileAsync)
+                      : const SizedBox.shrink(),
                 ),
-                // Discreet semi-transparent restore icon in the top-right
-                // corner, right above the alphabet bar while collapsed. It
-                // mirrors the bar's width and right inset so the icon sits
-                // on the same vertical axis as the letters A-Z.
-                if (!_appBarVisible)
-                  Positioned(
-                    top: 0.0,
-                    right: _alphabetBarRightInset,
-                    child: SizedBox(
-                      width: _alphabetBarWidth,
-                      height: _restoreButtonSize,
-                      child: IconButton(
-                        tooltip: 'Pokaż górny pasek',
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: _alphabetBarWidth,
-                          height: _restoreButtonSize,
-                        ),
-                        onPressed: _showAppBar,
-                        icon: const Icon(
-                          Icons.visibility,
-                          size: 18,
-                          color: Color(0x99EDEDED),
-                        ),
-                      ),
-                    ),
+                // The songbook always fills the remaining space from the
+                // very top: collapsing the app bar moves the search bar to
+                // the top edge. The restore eye lives inside the songbook's
+                // alphabet-bar column (top-right), shown only while hidden.
+                Expanded(
+                  child: SongbookScreen(
+                    showRestoreButton: !_appBarVisible,
+                    onRestoreButtonPressed: _showAppBar,
                   ),
+                ),
               ],
             ),
           ),

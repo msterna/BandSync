@@ -19,8 +19,26 @@ import 'package:app_projekt/features/songs/presentation/widgets/song_tile.dart';
 /// bar and the layout cannot overflow in any orientation. Tapping a letter
 /// (in the grid or in the side index bar) scrolls the list to that letter's
 /// section.
+///
+/// While the home app bar is collapsed ([showRestoreButton] is true), the
+/// right column grows a discreet semi-transparent eye button at its very
+/// top — above letter A, on the bar's vertical axis — which re-opens the
+/// app bar via [onRestoreButtonPressed]. The left column is never offset:
+/// the search bar always sits at the very top of the safe area.
 class SongbookScreen extends ConsumerStatefulWidget {
-  const SongbookScreen({super.key});
+  /// Whether the restore (eye) button is shown at the top of the
+  /// alphabet-bar column; true only while the home app bar is hidden.
+  final bool showRestoreButton;
+
+  /// Called when the restore button is tapped; re-shows the collapsed app
+  /// bar in the home screen.
+  final VoidCallback? onRestoreButtonPressed;
+
+  const SongbookScreen({
+    super.key,
+    this.showRestoreButton = false,
+    this.onRestoreButtonPressed,
+  });
 
   @override
   ConsumerState<SongbookScreen> createState() => _SongbookScreenState();
@@ -183,15 +201,46 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
         ),
         // Right column: fixed-width alphabet bar stretched to the full
         // screen height (top next to the search banner, 12 px above the
-        // bottom edge).
+        // bottom edge). While the home app bar is collapsed, a discreet
+        // restore eye sits at the very top of this column — above letter A,
+        // centered on the bar's vertical axis (28 px wide, like the bar).
         SizedBox(
           width: 40.0,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(4.0, 8.0, 6.0, 12.0),
-            child: AlphabetBar(
-              activeLetters: activeLetters,
-              onLetterTap: _scrollToLetter,
-            ),
+          child: Column(
+            children: [
+              if (widget.showRestoreButton)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10.0),
+                  child: SizedBox(
+                    width: 28.0,
+                    height: 36.0,
+                    child: IconButton(
+                      tooltip: 'Pokaż górny pasek',
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 28.0,
+                        height: 36.0,
+                      ),
+                      onPressed: widget.onRestoreButtonPressed,
+                      icon: const Icon(
+                        Icons.visibility,
+                        size: 18,
+                        color: Color(0x99EDEDED),
+                      ),
+                    ),
+                  ),
+                ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(4.0, 8.0, 6.0, 12.0),
+                  child: AlphabetBar(
+                    activeLetters: activeLetters,
+                    onLetterTap: _scrollToLetter,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ],
