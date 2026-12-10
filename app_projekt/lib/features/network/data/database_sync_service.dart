@@ -287,6 +287,114 @@ class DatabaseSyncService {
     await _database.transaction(() => _writeSongBundle(song));
   }
 
+  /// Merges the local musician profile [sourceProfileId] into the profile
+  /// identified by [targetProfileId] — used when a connecting client decides
+  /// to join an existing master profile with the same name and role:
+  /// - musician notes are re-pointed to the target profile, the newer
+  ///   `updatedAt` winning per song, so neither side's notes are lost;
+  /// - when the target profile row already exists locally, the source row is
+  ///   removed (the master's version is canonical);
+  /// - when it does not exist yet, the local row is swapped in place to the
+  ///   target `profileId`, keeping the active profile valid.
+  /// The SharedPreferences active-profile pointer is the caller's job.
+  Future<void> mergeProfileInto(
+    String sourceProfileId,
+    String targetProfileId,
+  ) async {
+    if (sourceProfileId == targetProfileId) return;
+    await _database.transaction(() async {
+      final targetExists =
+          await (_database.select(
+            _database.musicianProfiles,
+          )..where((p) => p.profileId.equals(targetProfileId))).getSingleOrNull() !=
+          null;
+
+      // Re-point every note of the source profile to the target profile;
+      // per song the newer updatedAt wins.
+      final sourceNotes = await (_database.select(
+        _database.musicianNotes,
+      )..where((n) => n.profileId.equals(sourceProfileId))).get();
+      for (final note in sourceNotes) {
+        final targetNote = await (_database.select(
+          _database.musicianNotes,
+        )
+              ..where(
+                (n) =>
+                    n.songId.equals(note.songId) &
+                    n.profileId.equals(targetProfileId),
+              ))
+            .getSingleOrNull();
+        if (targetNote != null && !note.updatedAt.isAfter(targetNote.updatedAt)) {
+          continue;
+        }
+        await _database
+            .into(_database.musicianNotes)
+            .insert(
+              MusicianNotesCompanion(
+                songId: Value(note.songId),
+                profileId: Value(targetProfileId),
+                note: Value(note.note),
+                updatedAt: Value(note.updatedAt),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+      }
+
+      // Re-point chord-set default associations that reference the retired
+      // profile id, so the merged profile keeps the local default chord
+      // sets (and the next sync no longer sees divergent id lists as a
+      // content conflict).
+      final chordSets = await (_database.select(
+        _database.chordSets,
+      )).get();
+      for (final set in chordSets) {
+        final ids = SyncSongBundle.decodeDefaultProfileIds(
+          set.defaultProfileIds,
+        );
+        if (!ids.contains(sourceProfileId)) continue;
+        final updated = <String>[];
+        for (final id in ids) {
+          final mapped = id == sourceProfileId ? targetProfileId : id;
+          if (!updated.contains(mapped)) updated.add(mapped);
+        }
+        await (_database.update(
+          _database.chordSets,
+        )..where(
+          (c) =>
+              c.songId.equals(set.songId) &
+              c.key.equals(set.key) &
+              c.capo.equals(set.capo),
+        )).write(
+          ChordSetsCompanion(defaultProfileIds: Value(jsonEncode(updated))),
+        );
+      }
+
+      if (targetExists) {
+        // The master's profile row is already present locally: drop the
+        // duplicate source row instead.
+        await (_database.delete(
+          _database.musicianProfiles,
+        )..where((p) => p.profileId.equals(sourceProfileId))).go();
+      } else {
+        // No local row for the matched id yet: swap the source entry to it,
+        // so the active profile keeps pointing at an existing row until the
+        // next sync brings the master's version.
+        await (_database.update(
+          _database.musicianProfiles,
+        )..where((p) => p.profileId.equals(sourceProfileId))).write(
+          MusicianProfilesCompanion(profileId: Value(targetProfileId)),
+        );
+      }
+
+      // Every source note has been re-pointed (or deliberately skipped as
+      // older) above; remove the leftovers so no note is orphaned under the
+      // retired profile id.
+      await (_database.delete(
+        _database.musicianNotes,
+      )..where((n) => n.profileId.equals(sourceProfileId))).go();
+    });
+  }
+
   /// Merges a remote song whose content already exists locally under a
   /// different UUID into [existingSongId], without creating a duplicate
   /// `songs` row: alt titles, chord sets and tags missing on the existing

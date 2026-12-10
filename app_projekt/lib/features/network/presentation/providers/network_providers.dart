@@ -7,8 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:app_projekt/core/database/app_database.dart';
 import 'package:app_projekt/core/database/database_provider.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
+import 'package:app_projekt/features/musician_profiles/domain/use_cases/musician_profile_use_cases.dart';
 import 'package:app_projekt/features/network/data/client_connection_service.dart';
 import 'package:app_projekt/features/network/data/database_sync_service.dart';
 import 'package:app_projekt/features/network/data/master_server_service.dart';
@@ -52,6 +54,21 @@ enum ClientConnectionState {
   error,
 }
 
+/// A musician profile the master matched to this client's active profile
+/// (same name and role, different `profileId`). While set, the client UI
+/// asks whether to merge into the existing profile or keep the new one.
+class PendingProfileMatch {
+  const PendingProfileMatch({
+    required this.matchedProfileId,
+    required this.name,
+    required this.role,
+  });
+
+  final String matchedProfileId;
+  final String name;
+  final String role;
+}
+
 /// Full client status rendered by the network screen.
 class ClientStatus {
   const ClientStatus({
@@ -70,6 +87,7 @@ class ClientStatus {
     this.lastSyncSummary,
     this.lastSyncAt,
     this.lastSyncError,
+    this.pendingProfileMatch,
   });
 
   final bool discoveryActive;
@@ -98,6 +116,11 @@ class ClientStatus {
   final DateTime? lastSyncAt;
   final String? lastSyncError;
 
+  /// Profile match reported by the master for the currently connected
+  /// server, awaiting the user's merge decision; `null` once answered or
+  /// when no match exists.
+  final PendingProfileMatch? pendingProfileMatch;
+
   bool get isConnected => state == ClientConnectionState.connected;
 
   ClientStatus copyWith({
@@ -116,8 +139,10 @@ class ClientStatus {
     String? lastSyncSummary,
     DateTime? lastSyncAt,
     String? lastSyncError,
+    PendingProfileMatch? pendingProfileMatch,
     bool clearConnection = false,
     bool clearLiveSlideIndex = false,
+    bool clearProfileMatch = false,
   }) {
     return ClientStatus(
       discoveryActive: discoveryActive ?? this.discoveryActive,
@@ -137,6 +162,9 @@ class ClientStatus {
       lastSyncSummary: lastSyncSummary ?? this.lastSyncSummary,
       lastSyncAt: lastSyncAt ?? this.lastSyncAt,
       lastSyncError: lastSyncError,
+      pendingProfileMatch: clearProfileMatch
+          ? null
+          : (pendingProfileMatch ?? this.pendingProfileMatch),
     );
   }
 }
@@ -272,6 +300,18 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
         ref.read(appDatabaseProvider),
       ).mergeRemoteSnapshot(snapshot),
     );
+    // Answer `profile_match` hints: look up a local profile with the same
+    // name and role (case-insensitive) as the connecting client's active
+    // profile, under a different `profileId`.
+    _service.profileMatcher =
+        ({required String profileId, required String name, required String role}) async {
+          return findMatchingMasterProfile(
+            ref.read(appDatabaseProvider),
+            profileId: profileId,
+            name: name,
+            role: role,
+          );
+        };
     ref.onDispose(() async {
       await _stopBroadcast();
       await _service.stop();
@@ -450,6 +490,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   String? _lastSyncSummary;
   DateTime? _lastSyncAt;
   String? _lastSyncError;
+  PendingProfileMatch? _pendingProfileMatch;
 
   @override
   Future<ClientStatus> build() async {
@@ -476,6 +517,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       lastSyncSummary: _lastSyncSummary,
       lastSyncAt: _lastSyncAt,
       lastSyncError: _lastSyncError,
+      pendingProfileMatch: _pendingProfileMatch,
     );
   }
 
@@ -601,6 +643,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     _errorMessage = null;
     _syncState = SyncState.idle;
     _lastSyncError = null;
+    _pendingProfileMatch = null;
     final storedFollowLive = await _loadFollowLivePreference();
     _followLive = storedFollowLive ?? _followLive;
     _state = ClientConnectionState.connecting;
@@ -624,6 +667,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
         token: storedToken,
         deviceName: profile?.name ?? 'BandSync klient',
         role: profile?.role ?? '?',
+        profileId: profile?.profileId,
       );
       await _applyAuthResponse(response, host: host, port: port);
     } catch (error) {
@@ -646,6 +690,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
         password: password,
         deviceName: profile?.name ?? 'BandSync klient',
         role: profile?.role ?? '?',
+        profileId: profile?.profileId,
       );
       await _applyAuthResponse(response, host: _host!, port: _port!);
     } catch (error) {
@@ -668,6 +713,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     _port = null;
     _serverName = null;
     _syncState = SyncState.idle;
+    _pendingProfileMatch = null;
     _emit();
   }
 
@@ -790,12 +836,15 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   /// other clients' syncs generate.
   String? _pendingSyncRequestId;
 
-  /// Sends `auth_request` and waits for the server's `auth_response`.
+  /// Sends `auth_request` and waits for the server's `auth_response`. The
+  /// active profile (`profileId`, name as [deviceName], role) is announced
+  /// so the master can match it against its own profiles.
   Future<NetworkMessage> _requestAuth({
     String? token,
     String? password,
     required String deviceName,
     required String role,
+    String? profileId,
   }) async {
     final completer = Completer<NetworkMessage>();
     _pendingAuth = completer;
@@ -807,6 +856,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
           'password': ?password,
           'deviceName': deviceName,
           'role': role,
+          'profileId': ?profileId,
         },
       ),
     );
@@ -853,7 +903,135 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
         );
       case NetworkMessageType.syncPayload:
         unawaitedGuarded(_handleSyncPayload(message));
+      case NetworkMessageType.profileMatch:
+        unawaitedGuarded(_handleProfileMatch(message));
     }
+  }
+
+  /// Reacts to the master's `profile_match` hint. When this device already
+  /// linked its profile to this server (stored in SharedPreferences), the
+  /// match is applied silently so reconnects need no confirmation; otherwise
+  /// the pending match is surfaced to the UI for a merge decision. A match
+  /// against the already active profile id is ignored.
+  Future<void> _handleProfileMatch(NetworkMessage message) async {
+    final matchedProfileId = message.payload['matchedProfileId'] as String?;
+    final name = message.payload['name'] as String?;
+    final role = message.payload['role'] as String?;
+    if (matchedProfileId == null || matchedProfileId.isEmpty) return;
+    if (_state != ClientConnectionState.connected) return;
+
+    final activeProfile = ref.read(activeMusicianProfileProvider).value;
+    if (activeProfile == null) return;
+    if (activeProfile.profileId == matchedProfileId) return;
+
+    final host = _host;
+    final port = _port;
+    if (host == null || port == null) return;
+
+    final match = PendingProfileMatch(
+      matchedProfileId: matchedProfileId,
+      name: name ?? activeProfile.name,
+      role: role ?? activeProfile.role,
+    );
+
+    // This server was answered before: a stored profile id merges silently,
+    // a declined marker skips the whole prompt.
+    final link = await _getProfileLink(host: host, port: port);
+    if (link != null) {
+      if (link != _declinedLinkValue) {
+        await _mergeIntoMatchedProfile(match);
+      }
+      return;
+    }
+    _pendingProfileMatch = match;
+    _emit();
+  }
+
+  /// Merges the local active profile into the master's matched profile:
+  /// notes are re-pointed, the local `musician_profiles` entry is swapped,
+  /// the link is stored for this server so future connects skip the dialog,
+  /// and a fresh database sync pulls the matched profile's notes and default
+  /// chord sets right away.
+  Future<void> _mergeIntoMatchedProfile(PendingProfileMatch match) async {
+    final activeProfile = ref.read(activeMusicianProfileProvider).value;
+    if (activeProfile == null) return;
+    final host = _host;
+    final port = _port;
+    if (host == null || port == null) return;
+
+    try {
+      await DatabaseSyncService(
+        ref.read(appDatabaseProvider),
+      ).mergeProfileInto(activeProfile.profileId, match.matchedProfileId);
+      await ref
+          .read(musicianProfileUseCasesProvider)
+          .setActiveProfile(match.matchedProfileId);
+      await _saveProfileLink(host: host, port: port, profileId: match.matchedProfileId);
+      _pendingProfileMatch = null;
+      ref.read(musicianProfilesRevisionProvider.notifier).bump();
+      _emit();
+      // Pull the matched profile's notes and default chord sets immediately.
+      await syncDatabaseNow();
+    } catch (_) {
+      // A failed merge must not break the connection. Re-surface the match
+      // with a fresh instance so the dialog can be shown again and the user
+      // can try again (or keep the profile as new).
+      _pendingProfileMatch = PendingProfileMatch(
+        matchedProfileId: match.matchedProfileId,
+        name: match.name,
+        role: match.role,
+      );
+      _emit();
+    }
+  }
+
+  /// Confirms a profile match: merges into the existing profile.
+  Future<void> applyProfileMatch() async {
+    final match = _pendingProfileMatch;
+    if (match == null) return;
+    await _mergeIntoMatchedProfile(match);
+  }
+
+  /// Keeps the local profile as a new one: forgets the pending match for
+  /// this server so the dialog does not reappear on the next connect.
+  Future<void> dismissProfileMatch() async {
+    final match = _pendingProfileMatch;
+    final host = _host;
+    final port = _port;
+    _pendingProfileMatch = null;
+    _emit();
+    if (match == null || host == null || port == null) return;
+    try {
+      await _saveProfileLink(host: host, port: port, profileId: _declinedLinkValue);
+    } catch (_) {
+      // Best effort: the dialog may reappear after a restart.
+    }
+  }
+
+  /// SharedPreferences key prefix for the profile link stored per server:
+  /// maps `host:port` to the matched `profileId` (or [_declinedLinkValue]
+  /// when the user chose to keep the profile as new).
+  static String _profileLinkKey(String host, int port) =>
+      'bandsync_profile_link_${host}_$port';
+
+  /// Sentinel stored when the user declined merging for a server.
+  static const String _declinedLinkValue = '__none__';
+
+  Future<String?> _getProfileLink({
+    required String host,
+    required int port,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_profileLinkKey(host, port));
+  }
+
+  Future<void> _saveProfileLink({
+    required String host,
+    required int port,
+    required String profileId,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_profileLinkKey(host, port), profileId);
   }
 
   /// Stores the live position in the client status. The global listener in
@@ -1145,3 +1323,29 @@ final networkBadgeProvider = Provider<NetworkBadgeData?>((ref) {
   }
   return null;
 });
+
+// ---------------------------------------------------------------------------
+// Profile matching (master side)
+// ---------------------------------------------------------------------------
+
+/// Looks up a musician profile in the master's database that matches the
+/// client's active profile by name and role (case-insensitive, trimmed) but
+/// carries a different [profileId]. Returns the matched `profileId`, or
+/// `null` when there is no match — the hint sent as `profile_match` then.
+Future<String?> findMatchingMasterProfile(
+  AppDatabase database, {
+  required String profileId,
+  required String name,
+  required String role,
+}) async {
+  final normalizedName = name.trim().toLowerCase();
+  final normalizedRole = role.trim().toLowerCase();
+  final profiles = await database.select(database.musicianProfiles).get();
+  for (final profile in profiles) {
+    if (profile.profileId == profileId) continue;
+    if (profile.name.trim().toLowerCase() != normalizedName) continue;
+    if (profile.role.trim().toLowerCase() != normalizedRole) continue;
+    return profile.profileId;
+  }
+  return null;
+}

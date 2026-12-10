@@ -21,6 +21,12 @@ abstract final class NetworkMessageType {
 
   /// Server -> client: sync payload (placeholder until full SQL sync lands).
   static const String syncPayload = 'sync_payload';
+
+  /// Server -> client: the master knows a musician profile with the same
+  /// name and role (case-insensitive) as the client's active profile, but
+  /// under a different `profileId`. Payload carries `matchedProfileId`,
+  /// `name` and `role` so the client can offer to merge into it.
+  static const String profileMatch = 'profile_match';
 }
 
 /// mDNS service type advertised by masters and scanned by clients.

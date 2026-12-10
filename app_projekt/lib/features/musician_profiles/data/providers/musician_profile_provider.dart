@@ -3,10 +3,13 @@ import 'package:app_projekt/features/musician_profiles/domain/entities/musician_
 import 'package:app_projekt/features/musician_profiles/domain/use_cases/musician_profile_use_cases.dart';
 
 /// Exposes the currently active musician profile, loaded from shared
-/// preferences and the database.
+/// preferences and the database. Watches the profile revision so it refetches
+/// after every mutation (select/create/edit/delete and network profile
+/// merges), keeping the app bar title and profile-scoped views in sync.
 final activeMusicianProfileProvider = FutureProvider<MusicianProfileEntity?>((
   ref,
 ) {
+  ref.watch(musicianProfilesRevisionProvider);
   final useCases = ref.watch(musicianProfileUseCasesProvider);
   return useCases.getActiveProfile();
 });

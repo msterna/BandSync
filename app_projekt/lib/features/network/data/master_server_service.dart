@@ -74,6 +74,17 @@ class MasterServerService {
   /// snapshot is built. Set by the Riverpod layer through [configureSync].
   Future<void> Function(SyncSnapshot snapshot)? snapshotMerger;
 
+  /// Looks up a musician profile in the master database that matches the
+  /// client's active profile (`profileId`, `name`, `role`) by name and role
+  /// (case-insensitive, trimmed) but carries a different `profileId`. Returns
+  /// the matched `profileId`, or `null` when there is no match. Set by the
+  /// Riverpod layer.
+  Future<String?> Function({
+    required String profileId,
+    required String name,
+    required String role,
+  })? profileMatcher;
+
   /// Installs the sync snapshot producer and the client-snapshot merger used
   /// when answering `sync_request` messages.
   void configureSync({
@@ -338,6 +349,7 @@ class MasterServerService {
     final password = message.payload['password'] as String?;
     final deviceName = (message.payload['deviceName'] as String?)?.trim();
     final role = (message.payload['role'] as String?)?.trim();
+    final profileId = (message.payload['profileId'] as String?)?.trim();
     if (deviceName != null && deviceName.isNotEmpty) {
       connection.deviceName = deviceName;
     }
@@ -373,6 +385,52 @@ class MasterServerService {
       }),
     );
     onStatusChanged?.call();
+
+    // An authorized client that announced its active profile gets a
+    // `profile_match` hint when the master database already holds a profile
+    // with the same name and role under a different id, so the client can
+    // offer to merge into it instead of creating a duplicate.
+    if (success && profileId != null && profileId.isNotEmpty) {
+      unawaitedGuarded(_sendProfileMatchIfAny(connection, profileId));
+    }
+  }
+
+  /// Checks the master database for a profile matching the client's active
+  /// profile by name and role (case-insensitive) and, when found under a
+  /// different id, notifies the client with a `profile_match` message.
+  Future<void> _sendProfileMatchIfAny(
+    _ClientConnection connection,
+    String profileId,
+  ) async {
+    final matcher = profileMatcher;
+    if (matcher == null) return;
+    final name = connection.deviceName;
+    final role = connection.role;
+    if (name == 'Nieznany klient' || role == '?') return;
+    final String matchedProfileId;
+    try {
+      final matched = await matcher(
+        profileId: profileId,
+        name: name,
+        role: role,
+      );
+      if (matched == null || matched == profileId) return;
+      matchedProfileId = matched;
+    } catch (_) {
+      // A failing lookup must never break the connection.
+      return;
+    }
+    if (!connection.authorized) return;
+    connection.channel.sink.add(
+      jsonEncode({
+        'type': NetworkMessageType.profileMatch,
+        'payload': {
+          'matchedProfileId': matchedProfileId,
+          'name': name,
+          'role': role,
+        },
+      }),
+    );
   }
 
   void _handleLiveMessage(_ClientConnection connection, NetworkMessage message) {

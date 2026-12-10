@@ -78,15 +78,15 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 ## 6. Widok piosenki — układ zależny od roli aktywnego profilu
 
 ### A. Wokalista — tryb slajdowy bez `AppBar`
-- Otwiera **widok slajdowy tekstu** (po slajdzie, bez akordów, separator `---`), z pełnym nakładką **6 stref dotyku**:
-  1. **Lewy górny róg (110×90):** skok na **1. slajd** bieżącej piosenki.
-  2. **Prawy górny róg (110×90):** przełączenie **Czarnego Ekranu** (ponowne dotknięcie przywraca treść).
-  3. **Dolny pasek (pełna szerokość, 72 px):** **powrót do Śpiewnika** (bezpieczne wyjście także gdy Master wymusił otwarcie utworu — fallback do `/home`).
-  4. **Lewa połowa (pas środkowy):** poprzedni slajd.
-  5. **Prawa połowa (pas środkowy):** następny slajd.
-  6. **LongPress w pasie środkowym:** otwarcie **Edytora** utworu (chyba że włączona jest globalna blokada edycji).
-- **Brak `AppBar`** — maksymalna powierzchnia slajdu; dyskretna półprzezroczysta ikonka rozmiaru czcionki na górze.
-- Tryb `AUTO` skaluje tekst **w 2D w czasie rzeczywistym** (dopasowanie do szerokości i wysokości z rezerwą na licznik slajdów i dolny pasek).
+- Otwiera **widok slajdowy tekstu** (po slajdzie, bez akordów, separator `---`), z pełną nakładką **proporcjonalnej siatki 5 stref dotyku** `1/4 | 1/2 | 1/4` (pas górny i dolny po ćwierci ekranu, pas środkowy — połowa; siatka skaluje się z rozmiarem okna):
+  1. **Pas górny (1/4), lewa połowa:** **powrót do Śpiewnika** (bezpieczne wyjście także gdy Master wymusił otwarcie utworu — fallback do `/home`).
+  2. **Pas górny (1/4), prawa połowa:** skok na **1. slajd** bieżącej piosenki.
+  3. **Pas środkowy (1/2), lewa połowa:** poprzedni slajd; **LongPress** — otwarcie **Edytora** utworu (chyba że włączona jest globalna blokada edycji).
+  4. **Pas środkowy (1/2), prawa połowa:** następny slajd; **LongPress** — otwarcie **Edytora** utworu.
+  5. **Pas dolny (1/4, pełna szerokość):** włączenie **Czarnego Ekranu**.
+- **Czarny Ekran** dzieli się na **2 równe strefy dotyku**: lewa — **powrót do Śpiewnika**, prawa — **powrót do bieżącego utworu** (wyłączenie Czarnego Ekranu).
+- **Brak `AppBar`** — maksymalna powierzchnia slajdu; dyskretna półprzezroczysta ikonka rozmiaru czcionki u góry (centrowana między dwoma strefami górnego pasa, nad wszystkim).
+- Tryb `AUTO` skaluje tekst **w 2D w czasie rzeczywistym** (dopasowanie do szerokości i wysokości z rezerwą na dolny pas 1/4 i licznik slajdów).
 - Licznik `Slajd X / Y` w prawym dolnym rogu; haptyka przy zmianach slajdów.
 
 ### B. Instrumentalista (Gitara, Bas, Pianino, Klawisz, Skrzypce…) — 3 przesuwane karty
@@ -130,9 +130,23 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 - **Śledzenie Live z możliwość swobodnego powrotu do Śpiewnika:** globalny listener w `main.dart` routuje klienta do widoku utworu, ale dolna strefa dotyku / strzałka wstecz zawsze pozwala wrócić do `/home` — także gdy Master wymusił otwarcie utworu.
 
 ### Dwukierunkowa synchronizacja bazy SQLite
-- `sync_request` / `sync_payload`: pełne paczki danych (`SyncSongBundle`) wymieniaane dwukierunkowo przy podłączeniu klienta.
-- **Notatki** powiązane z `(songId, profileId)` — uwagi *„Gitara 1”* nie nadpisują *„Gitara 2”* ani *„Pianino”*; muzyk zachowuje swoje notatki na każdym urządzeniu.
-- **Konflikty** (ten sam `UUID`, różne `updatedAt`): **ekran diff** (`sync_conflict_diff_screen`) z porównaniem obu wersji i wyborem wersji do zapisania.
+- `sync_request` / `sync_payload`: pełne snapshoty bazy (`SyncSnapshot`: utwory jako `SyncSongBundle` + **profile** + **notatki**) wymieniane dwukierunkowo — klient wysyła swój snapshot razem z `sync_request`, Master scal go i odpowiada `sync_payload`; odpowiedzi z synchronizacji innych klientów rozgłaszane do wszystkich urządzeń są scalane w tle.
+- **Deduplikacja utworów po treści:** utwór przychodzący z nieznanym `UUID`, ale o tym samym **znormalizowanym tytule i tekście** (`\r\n` → `\n`, `trim()`, `toLowerCase()`, klucz z separatorem NUL) nigdy nie tworzy duplikatu w `songs` — jego dzieci (tytuły alternatywne, zestawy akordów pasujące po `key`/`capo`/`chords`, tagi) są dołączane do istniejącego utworu, a notatki muzyków są przepinane na jego `id`.
+- **Notatki** powiązane z `(songId, profileId)` — uwagi *„Gitara 1”* nie nadpisują *„Gitara 2”* ani *„Pianino”*; przy scalaniu nowsze `updatedAt` wygrywa per piosenka; muzyk zachowuje swoje notatki na każdym urządzeniu.
+- **Profile** scalane per `profileId` — nieznane profile drugiego urządzenia są wstawiane, lokalna wersja zachowuje priorytet.
+- **Konflikty** (ten sam `UUID`, różne treści): **ekran diff** (`sync_conflict_diff_screen`) z porównaniem obu wersji i wyborem wersji do zapisania (domyślnie nowsza).
+
+### Inteligentne łączenie profili muzyków (Master ↔ Klient)
+- Klient w `auth_request` zgłasza swój **aktywny profil** (`profileId`, nazwa i rola profilu jako `deviceName`/`role`).
+- Master sprawdza w swojej bazie, czy istnieje profil o **tej samej nazwie i roli** (case-insensitive, `trim()`) z **innym `profileId`**; jeśli tak — po udanej autoryzacji wysyła do klienta komunikat **`profile_match`** (`matchedProfileId`, `name`, `role`).
+- Klient, który dla danego serwera nie ma jeszcze powiązania w `SharedPreferences`, wyświetla okno dialogowe: *„Na serwerze Master istnieje już profil ‘<Nazwa> (<Rola>)’. Czy połączyć z istniejącym profilem (zachowasz jego notatki i domyślne akordy)?”* z przyciskami **„Połącz z istniejącym”** oraz **„Użyj jako nowy profil”**.
+- **„Połącz z istniejącym”** (`mergeProfileInto` w jednej transakcji):
+  - notatki lokalnego profilu są przepinane na `matchedProfileId` — per piosenka wygrywa nowsze `updatedAt` (żadna strona nie traci notatek),
+  - powiązania `chord_sets.defaultProfileIds` wskazujące na stary profil są przepinane (bez duplikatów),
+  - lokalny wpis `musician_profiles` jest podmieniany na `matchedProfileId` (lub usuwany, gdy wersja Mastera jest już zsynchronizowana),
+  - aktywny profil w `SharedPreferences` jest aktualizowany do `matchedProfileId`, a powiązanie `host:port → profileId` zapisywane — kolejne połączenia scalają profil **automatycznie, bez okna**,
+  - natychmiast uruchamiana jest ponowna synchronizacja bazy, aby pobrać notatki i domyślne akordy powiązanego profilu.
+- **„Użyj jako nowy profil”**: lokalny profil pozostaje bez zmian, a dla tego serwera zapisywany jest znacznik odmowy — okno nie pojawia się ponownie przy kolejnych połączeniach.
 
 ## 9. Edytor utworu i Import/Eksport
 - **Edytor (z ochroną przed utratą niezapisanych zmian):** tytuł główny, dynamiczna lista tytułów alternatywnych, tagi tematyczne, dynamiczna lista zestawów akordów (`Tonacja`, `Capo`, `Akordy`, **Domyślny zestaw dla profili** — multiselect `defaultProfileIds`), tekst piosenki (slajdy `---`) oraz notatki profilowe.
