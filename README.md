@@ -60,6 +60,7 @@ app-projekt/
     │   ├── core/             # baza danych (Drift v3), usługi
     │   └── features/         # songs, song_viewer, song_editor,
     │                         # musician_profiles, network, settings, backup, import
+    ├── assets/icon/          # app_icon.png (1024×1024) — źródło ikony aplikacji
     ├── test/                 # testy widgetowe i jednostkowe
     ├── web/                  # support Web: drift_worker.js + sqlite3.wasm
     └── pubspec.yaml
@@ -87,3 +88,19 @@ flutter test           # wszystkie testy widgetowe i jednostkowe
 ```
 
 Wymagany Flutter 3.x (Dart ^3.14); do pracy sieciowej urządzenia muszą znajdować się w tej samej sieci Wi-Fi (na macOS/iOS zezwól na mDNS/Bonjour).
+
+## Ikona aplikacji
+
+Wszystkie ikony platform (Android, iOS, macOS, Web) generowane są z **jednego pliku źródłowego** `app_projekt/assets/icon/app_icon.png` (1024×1024 px, **bez przezroczystości**) przez pakiet `flutter_launcher_icons` (konfiguracja `flutter_launcher_icons:` w `app_projekt/pubspec.yaml`: `android: true`, `ios: true` + `remove_alpha_ios: true`, `macos: {generate: true}`, `web: {generate: true}`). Obecny plik to ikona zastępcza — złota fala dźwiękowa na tle `#ADC5E8`.
+
+Podmiana ikony na docelowe logo:
+
+1. Zamień `app_projekt/assets/icon/app_icon.png` na nowe logo (1024×1024 px, bez kanału alfa).
+2. Odśwież ikony wszystkich platform jednym poleceniem:
+
+   ```bash
+   cd app_projekt
+   dart run flutter_launcher_icons
+   ```
+
+Polecenie nadpisuje ikony w `android/app/src/main/res/` (mipmap-\*), `ios/Runner/Assets.xcassets/AppIcon.appiconset/`, `macos/Runner/Assets.xcassets/AppIcon.appiconset/` oraz `web/icons/` + `web/favicon.png`.
