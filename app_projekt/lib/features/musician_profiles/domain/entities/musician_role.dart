@@ -42,8 +42,8 @@ enum ProfileViewSetting {
   /// Show the capo ("Capo").
   capo,
 
-  /// Show the transposition line (reserved for the future guitarist /
-  /// instrumentalist split of the chords view).
+  /// Show the semitone transposition control (-12..+12) in the chords
+  /// view (Gitarzysta and Instrumentalista).
   transposition,
 
   /// Show the bottom tab bar ("Tekst | Akordy/Metronom | Notatki") in the
@@ -53,7 +53,7 @@ enum ProfileViewSetting {
 
 /// The song-view toggles that apply to the given profile role:
 ///
-/// - Gitarzysta: Tonacja, Capo, Dolny pasek zakładek
+/// - Gitarzysta: Tonacja, Capo, Transpozycja, Dolny pasek zakładek
 /// - Instrumentalista (and every other instrument role): Tonacja,
 ///   Transpozycja, Dolny pasek zakładek
 /// - Skrzypce: Tonacja, Dolny pasek zakładek
@@ -76,6 +76,7 @@ Set<ProfileViewSetting> viewSettingsForRole(String? role) {
     return const <ProfileViewSetting>{
       ProfileViewSetting.key,
       ProfileViewSetting.capo,
+      ProfileViewSetting.transposition,
       ProfileViewSetting.bottomTabs,
     };
   }

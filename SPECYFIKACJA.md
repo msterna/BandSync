@@ -67,7 +67,7 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
   - Każdy profil ma własne `profileId` — do notatek (`musician_notes`), przełączników widoku i domyślnych zestawów akordów (`chord_sets.defaultProfileIds`).
 
 ## 5. Nienegocjowalne zasady muzyczne
-- **Brak automatycznej transpozycji:** każdy zestaw akordów zapisywany niezależnie przez użytkownika.
+- **Brak automatycznej transpozycji:** każdy zestaw akordów zapisywany niezależnie przez użytkownika; widok piosenki pokazuje **zawsze oryginalną tonację i akordy** z bazy. Sceniczna transpozycja półtonowa (−12..+12, sekcja B) to wyłącznie **informacyjne ustawienie wartości instrumentu** (analogicznie do Capo dla gitarzysty) — nie przelicza niczego w aplikacji i nigdy nie modyfikuje zapisanego zestawu.
 - **Wiele zestawów akordów (`chord_sets`):** dowolna liczba zestawów na piosenkę; w edytorze każdy zestaw można przypisać jako **domyślny dla wybranych profili** (wielokrotny wybór chipów profili → `defaultProfileIds`).
 - **Zachowanie białych znaków:** w sekcji `chords` wszystkie spacje, wcięcia i przełamania linii zachowane co do znaku (wyłącznie czcionka `monospace`, zero normalizacji).
 - **5 trybów rozmiaru czcionki:** `AUTO` (oblicza maksymalny rozmiar w 2D — szerokość i wysokość — na bieżąco, bez przewijania; dla bardzo długich utworów obowiązuje minimum czytelności: 14 px tekst ciągły, 13 px akordy — tekst pozostaje przewijalny), `MAŁA`, `ŚREDNIA`, `DUŻA`, `BARDZO DUŻA`. Wybór zapisywany i współdzielony między wszystkimi widokami.
@@ -81,13 +81,13 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 
 | Rola | Przełączniki widoku |
 | --- | --- |
-| `Gitarzysta` | `Tonacja`, `Capo`, dolny pasek zakładek |
+| `Gitarzysta` | `Tonacja`, `Capo`, `Transpozycja`, dolny pasek zakładek |
 | `Instrumentalista` (i inne role instrumentalne) | `Tonacja`, `Transpozycja`, dolny pasek zakładek |
 | `Skrzypce` | `Tonacja`, dolny pasek zakładek |
 | `Perkusista` | dolny pasek zakładek |
 | `Wokalista`, `Realizator` | brak |
 
-`Transpozycja` jest na razie przełącznikiem rezerwowym (zapisywanym per profil) — realna transpozycja wejdzie razem z podziałem wspólnego widoku akordów na `Gitarzysta`/`Instrumentalista` w kolejnym kroku.
+`Transpozycja` steruje widocznością scenicznej **kontrolki transpozycji (−12..+12)** w karcie Akordy układów `GuitaristView` i `InstrumentalistView` (domyślnie włączona). Wartość jest **informacyjna** — mówi muzykowi, jaką wartość Transpose ustawić w swoim instrumencie (analogicznie do Capo dla gitarzysty); szczegóły w sekcji B poniżej.
 
 ### A. Wokalista — tryb slajdowy bez `AppBar`
 - Otwiera **widok slajdowy tekstu** (po slajdzie, bez akordów, separator `---`), z pełną nakładką **proporcjonalnej siatki 5 stref dotyku** `1/4 | 1/2 | 1/4` (pas górny i dolny po ćwierci ekranu, pas środkowy — połowa; siatka skaluje się z rozmiarem okna):
@@ -101,15 +101,28 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 - Tryb `AUTO` skaluje tekst **w 2D w czasie rzeczywistym** (dopasowanie do szerokości i wysokości z rezerwą na dolny pas 1/4 i licznik slajdów).
 - Licznik `Slajd X / Y` w prawym dolnym rogu; haptyka przy zmianach slajdów.
 
-### B. Gitarzysta / Instrumentalista (Gitara, Bas, Pianino, Klawisz, …) — 3 przesuwane karty (tymczasowo wspólny układ)
-- `PageView` (`DraggablePageView` — obsługa palca, myszy, trackpada i stylusa) z **startem na karcie środkowej** (`initialPage: 1`):
+### B. Gitarzysta (`GuitaristView`) / Instrumentalista (`InstrumentalistView`) — 3 przesuwane karty
+- Wspólny dla obu ról układ: `PageView` (`DraggablePageView` — obsługa palca, myszy, trackpada i stylusa) z **startem na karcie środkowej** (`initialPage: 1`):
   **`Tekst ← Akordy → Notatki`**
   1. **Karta 1 – Tekst ciągły:** cały tekst utworu łącznie (slajdy łączone po usunięciu `---`).
-  2. **Karta 2 (środkowa, domyślna) – Akordy:** wybrany zestaw tonacji w czcionce `monospace` z zachowaniem 100% białych znaków; pasek szybkiego przełączania zapisanych zestawów tonacji/capo.
+  2. **Karta 2 (środkowa, domyślna) – Akordy:** wybrany zestaw tonacji w czcionce `monospace` z zachowaniem 100% białych znaków; na start wybierany **zestaw domyślny profilu** (`chord_sets.defaultProfileIds`); pasek szybkiego przełączania zapisanych zestawów.
   3. **Karta 3 – Notatki muzyka:** notatki aktywnego profilu (`songId` + `profileId`), z możliwością podejrzenia notatek innych profili.
 - **Sceniczne notatki edytowane przez `LongPress`** na karcie notatek — arkusz edycji zapisywany przez `saveMusicianNoteProvider`.
 - Dolny pasek zakładek (`PageTabBar Tekst | Akordy | Notatki`) — przełącznik widoczności per profil; po jego ukryciu karty przełączane są wyłącznie przeciąganiem.
 - Klikalne etykiety dolnego paska przerzucają bezpośrednio na daną kartę.
+
+**Gitarzysta (`GuitaristView`):**
+- Na górze karty Akordy: **oryginalna `Tonacja` z domyślnego zestawu profilu** oraz **`Capo` per profil** — każdą z linii osobno włącza/wyłącza przełącznik widoczności profilu.
+- Jeśli w Ustawieniach profilu włączono przełącznik **`Transpozycja`** (domyślnie włączony), pokazywana jest ponadto **kontrolka transpozycji −12..+12** (informacyjna — patrz niżej); akordy i tonacja w karcie pozostają w oryginalnej postaci.
+
+**Instrumentalista (`InstrumentalistView` — także inne role instrumentalne):**
+- **Bez Capo** — na górze karty Akordy pokazywana jest **oryginalna `Tonacja`** oraz **wyraźna kontrolka transpozycji −12..+12 półtonów**: przyciski **`−1` / `+1`** i odczyt wartości w formacie np. `+2` / `0` / `-3`; **kliknięcie odczytu resetuje wartość do 0**. Kontrolka podlega temu samemu profilowemu przełącznikowi `Transpozycja` (domyślnie włączony) oraz **globalnej blokadzie scenicznej** (StageLock).
+- Akordy sekcji utworu wyświetlają się **bez zmian — w oryginalnym zapisie z bazy**.
+
+**Mechanika wartości transpozycji (wspólna dla obu układów):**
+- Transpozycja to **ustawienie informacyjne dla instrumentu**: podaje, jaką wartość **Transpose** muzyk ma ustawić w swoim instrumencie (analogicznie do wartości **Capo** dla gitarzysty). Aplikacja **nie przelicza** na ekranie ani akordów, ani tonacji — oba elementy są zawsze wyświetlane w oryginalnej postaci z bazy.
+- Wartość (int z zakresu **−12..+12**, domyślnie `0`) jest zapisywana **trwale per `songId` + `profileId`** w `SharedPreferences` (klucz `transposition_<songId>_<profileId>`) — tym samym kanale persystencji co flagi widoku per profil (klucze `profile_<nazwa>_<profileId>`, m.in. „Pokaż kapodaster (Capo)”); przetrwa restart aplikacji i jest niezależna dla każdego utworu oraz profilu.
+- Przy aktywnej **globalnej blokadzie edycji scenicznej** kontrolka jest nieaktywna — dotknięcie pokazuje komunikat „Edycja zablokowana w Ustawieniach”.
 
 ### C. Perkusista — 3 przesuwane karty z metronomem
 - Ten sam układ 3 kart ze **startem na karcie środkowej**: **`Tekst ← Metronom → Notatki`**.

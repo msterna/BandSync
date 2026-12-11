@@ -9,6 +9,7 @@ import 'package:app_projekt/features/network/presentation/providers/network_prov
 import 'package:app_projekt/features/song_viewer/presentation/providers/font_size_provider.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_role.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/drummer_view.dart';
+import 'package:app_projekt/features/song_viewer/presentation/widgets/guitarist_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/instrumentalist_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/sound_engineer_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/violinist_view.dart';
@@ -21,10 +22,13 @@ import 'package:app_projekt/features/song_viewer/presentation/widgets/vocalist_s
 ///   shows one word per line, scaled to the longest word, plus the key;
 /// - Realizator (sound engineer): a single screen with a large title and
 ///   the editable engineer notes for the song + profile;
-/// - Any other role or instrument (Gitarzysta — for now —, Instrumentalista,
-///   Gitara, Gitara basowa, Pianino, Klawisz, …): always the
-///   InstrumentalistView with Chords / Lyrics / Notes cards — never a
-///   raw-text fallback.
+/// - Gitarzysta: the GuitaristView — Chords / Lyrics / Notes cards with the
+///   key and capo from the profile's default chord set, plus the optional
+///   semitone transposition control (-12..+12);
+/// - Any other role or instrument (Instrumentalista, Gitara, Gitara basowa,
+///   Pianino, Klawisz, …): always the InstrumentalistView with Chords /
+///   Lyrics / Notes cards — no capo, the original key and the informational
+///   transposition control (-12..+12) — never a raw-text fallback.
 ///
 /// The Vocalist role gets a fully minimal screen: no app bar at all — only a
 /// discreet semi-transparent font-size icon centered at the top of the
@@ -161,10 +165,25 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
               if (MusicianRole.isSoundEngineer(profile?.role)) {
                 return SoundEngineerView(song: song, activeProfile: profile);
               }
-              // Every other role/instrument (Gitarzysta for now — it shares
-              // the current chords layout until it is split from
-              // Instrumentalista in a later step) lands in the full
-              // instrumentalist layout — no raw-text fallback view.
+              if (MusicianRole.isGuitarist(profile?.role)) {
+                return chordSetsAsync.when(
+                  data: (chordSets) => GuitaristView(
+                    song: song,
+                    chordSets: chordSets,
+                    activeProfile: profile,
+                  ),
+                  loading: () => const Center(child: CircularProgressIndicator()),
+                  error: (error, stack) => Center(
+                    child: Text(
+                      'Błąd: $error',
+                      style: const TextStyle(color: Color(0xFFEDEDED)),
+                    ),
+                  ),
+                );
+              }
+              // Every other role/instrument (Instrumentalista, Gitara,
+              // Pianino, …) lands in the full instrumentalist layout — no
+              // raw-text fallback view.
               return chordSetsAsync.when(
                 data: (chordSets) => InstrumentalistView(
                   song: song,
