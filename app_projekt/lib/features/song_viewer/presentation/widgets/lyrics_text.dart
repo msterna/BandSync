@@ -84,18 +84,17 @@ class LyricsText extends ConsumerWidget {
               text: text,
               maxWidth: boxWidth,
               maxHeight: boxHeight,
-              monospace: monospace,
+              noWrap: horizontal,
+              // Measured with the very style the text is rendered with
+              // (same fontFamily / fontFamilyFallback / height) — a
+              // different measurement font underestimates the widest line
+              // (the monospace chord font is wider than the UI default)
+              // and lets chord lines overflow the card.
+              styleFor: (size) =>
+                  _textStyle(size, color: color, monospace: monospace),
             );
 
-        final style = TextStyle(
-          fontSize: fontSize,
-          height: 1.35,
-          color: color,
-          fontFamily: monospace ? 'Menlo' : null,
-          fontFamilyFallback: monospace
-              ? const ['Courier New', 'monospace']
-              : null,
-        );
+        final style = _textStyle(fontSize, color: color, monospace: monospace);
 
         final content = Text(
           text,
@@ -163,6 +162,27 @@ class LyricsText extends ConsumerWidget {
     return math.min(low, maxAutoSize);
   }
 
+  /// The exact [TextStyle] the rendered text uses. The AUTO-mode
+  /// [TextPainter] measurement must go through it as well: measuring with
+  /// a different font (e.g. the UI default instead of the monospace chord
+  /// font) underestimates the widest line and lets chord lines overflow
+  /// the card into the horizontal scroll.
+  static TextStyle _textStyle(
+    double fontSize, {
+    required Color color,
+    required bool monospace,
+  }) {
+    return TextStyle(
+      fontSize: fontSize,
+      height: 1.35,
+      color: color,
+      fontFamily: monospace ? 'Menlo' : null,
+      fontFamilyFallback: monospace
+          ? const ['Courier New', 'monospace']
+          : null,
+    );
+  }
+
   /// Finds the largest font size (in the readable range, up to
   /// [_maxAutoSize]) that renders the whole block inside the given 2D box.
   ///
@@ -174,16 +194,22 @@ class LyricsText extends ConsumerWidget {
   ///  * the full multi-line block laid out at [maxWidth] has
   ///    `textPainter.height <= maxHeight` (chords: the line count fits the
   ///    viewport height).
+  ///
+  /// [styleFor] produces the exact rendering style for a candidate size —
+  /// the measurement and the render must never disagree on the font.
   static double _autoFit({
     required String text,
     required double maxWidth,
     required double maxHeight,
-    required bool monospace,
+    required bool noWrap,
+    required TextStyle Function(double fontSize) styleFor,
   }) {
-    final minSize = monospace ? _minAutoChordsSize : _minAutoSize;
+    // Readable lower bound: continuous text stays at 14 px, monospace
+    // chord sheets at 13 px.
+    final minSize = noWrap ? _minAutoChordsSize : _minAutoSize;
 
     bool fits(double size) {
-      final style = TextStyle(fontSize: size, height: 1.35);
+      final style = styleFor(size);
 
       // Natural width of the longest single line: no wrapping, no width cap.
       final natural = TextPainter(
@@ -192,13 +218,13 @@ class LyricsText extends ConsumerWidget {
       )..layout(maxWidth: double.infinity);
       if (natural.width > maxWidth) return false;
 
-      // Total height of the block at the available width. For monospace
-      // chords the width check above already guarantees that no line
-      // wraps, so the height is (line count) x line height.
+      // Total height of the block at the available width. For no-wrap
+      // (monospace) chords the width check above already guarantees that
+      // no line wraps, so the height is (line count) x line height.
       final block = TextPainter(
         text: TextSpan(text: text, style: style),
         textDirection: TextDirection.ltr,
-      )..layout(maxWidth: monospace ? double.infinity : maxWidth);
+      )..layout(maxWidth: noWrap ? double.infinity : maxWidth);
       return block.height <= maxHeight;
     }
 

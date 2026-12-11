@@ -86,8 +86,9 @@ final chordsShowCapoProvider = AsyncNotifierProvider
     .family<ShowCapoNotifier, bool, String>(ShowCapoNotifier.new);
 
 /// Song view: show the semitone transposition control (-12..+12) in the
-/// chords card of the Guitarist and Instrumentalist views. The flag is
-/// persisted per profile. Scoped to the active profile.
+/// chords card of the Instrumentalist view (the Guitarist layout has no
+/// transposition at all). The flag is persisted per profile. Scoped to the
+/// active profile.
 class ShowTranspositionNotifier extends ProfileBoolPrefNotifier {
   ShowTranspositionNotifier(super.profileId);
 

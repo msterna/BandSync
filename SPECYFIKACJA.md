@@ -81,13 +81,13 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 
 | Rola | Przełączniki widoku |
 | --- | --- |
-| `Gitarzysta` | `Tonacja`, `Capo`, `Transpozycja`, dolny pasek zakładek |
+| `Gitarzysta` | `Tonacja`, `Capo`, dolny pasek zakładek |
 | `Instrumentalista` (i inne role instrumentalne) | `Tonacja`, `Transpozycja`, dolny pasek zakładek |
 | `Skrzypce` | `Tonacja`, dolny pasek zakładek |
 | `Perkusista` | dolny pasek zakładek |
 | `Wokalista`, `Realizator` | brak |
 
-`Transpozycja` steruje widocznością scenicznej **kontrolki transpozycji (−12..+12)** w karcie Akordy układów `GuitaristView` i `InstrumentalistView` (domyślnie włączona). Wartość jest **informacyjna** — mówi muzykowi, jaką wartość Transpose ustawić w swoim instrumencie (analogicznie do Capo dla gitarzysty); szczegóły w sekcji B poniżej.
+`Transpozycja` steruje widocznością scenicznej **kontrolki transpozycji (−12..+12)** w karcie Akordy układu `InstrumentalistView` (domyślnie włączona); w układzie `GuitaristView` kontrolka **nigdy się nie pojawia** — widok gitarzysty pokazuje wyłącznie `Tonację` oraz `Capo`. Wartość jest **informacyjna** — mówi muzykowi, jaką wartość Transpose ustawić w swoim instrumencie; szczegóły w sekcji B poniżej.
 
 ### A. Wokalista — tryb slajdowy bez `AppBar`
 - Otwiera **widok slajdowy tekstu** (po slajdzie, bez akordów, separator `---`), z pełną nakładką **proporcjonalnej siatki 5 stref dotyku** `1/4 | 1/2 | 1/4` (pas górny i dolny po ćwierci ekranu, pas środkowy — połowa; siatka skaluje się z rozmiarem okna):
@@ -112,14 +112,13 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 - Klikalne etykiety dolnego paska przerzucają bezpośrednio na daną kartę.
 
 **Gitarzysta (`GuitaristView`):**
-- Na górze karty Akordy: **oryginalna `Tonacja` z domyślnego zestawu profilu** oraz **`Capo` per profil** — każdą z linii osobno włącza/wyłącza przełącznik widoczności profilu.
-- Jeśli w Ustawieniach profilu włączono przełącznik **`Transpozycja`** (domyślnie włączony), pokazywana jest ponadto **kontrolka transpozycji −12..+12** (informacyjna — patrz niżej); akordy i tonacja w karcie pozostają w oryginalnej postaci.
+- Na górze karty Akordy: **oryginalna `Tonacja` z domyślnego zestawu profilu** oraz **`Capo` per profil** — każdą z linii osobno włącza/wyłącza przełącznik widoczności profilu. To całość nagłówka karty — **kontrolka transpozycji nie występuje w tym układzie** (przełącznik `Transpozycja` dotyczy wyłącznie `InstrumentalistView`).
 
 **Instrumentalista (`InstrumentalistView` — także inne role instrumentalne):**
 - **Bez Capo** — na górze karty Akordy pokazywana jest **oryginalna `Tonacja`** oraz **wyraźna kontrolka transpozycji −12..+12 półtonów**: przyciski **`−1` / `+1`** i odczyt wartości w formacie np. `+2` / `0` / `-3`; **kliknięcie odczytu resetuje wartość do 0**. Kontrolka podlega temu samemu profilowemu przełącznikowi `Transpozycja` (domyślnie włączony) oraz **globalnej blokadzie scenicznej** (StageLock).
 - Akordy sekcji utworu wyświetlają się **bez zmian — w oryginalnym zapisie z bazy**.
 
-**Mechanika wartości transpozycji (wspólna dla obu układów):**
+**Mechanika wartości transpozycji (układ `InstrumentalistView`):**
 - Transpozycja to **ustawienie informacyjne dla instrumentu**: podaje, jaką wartość **Transpose** muzyk ma ustawić w swoim instrumencie (analogicznie do wartości **Capo** dla gitarzysty). Aplikacja **nie przelicza** na ekranie ani akordów, ani tonacji — oba elementy są zawsze wyświetlane w oryginalnej postaci z bazy.
 - Wartość (int z zakresu **−12..+12**, domyślnie `0`) jest zapisywana **trwale per `songId` + `profileId`** w `SharedPreferences` (klucz `transposition_<songId>_<profileId>`) — tym samym kanale persystencji co flagi widoku per profil (klucze `profile_<nazwa>_<profileId>`, m.in. „Pokaż kapodaster (Capo)”); przetrwa restart aplikacji i jest niezależna dla każdego utworu oraz profilu.
 - Przy aktywnej **globalnej blokadzie edycji scenicznej** kontrolka jest nieaktywna — dotknięcie pokazuje komunikat „Edycja zablokowana w Ustawieniach”.

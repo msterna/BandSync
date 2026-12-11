@@ -80,6 +80,7 @@ class _InstrumentalistViewState extends ConsumerState<InstrumentalistView> {
                   activeProfile: widget.activeProfile,
                   // The instrumentalist has no capo at all.
                   withCapo: false,
+                  withTransposition: true,
                 ),
               ),
               MusicianNotesView(

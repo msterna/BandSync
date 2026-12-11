@@ -16,11 +16,8 @@ import 'package:app_projekt/features/musician_profiles/domain/entities/musician_
 /// 2. Musician notes.
 ///
 /// The chords card shows the original key and the capo from the profile's
-/// default chord set, exactly as stored. When the profile's "Pokaż
-/// transpozycję" flag is on (default on) it also shows the semitone
-/// transposition control (-12..+12): an informational value the player
-/// dials into the instrument's Transpose setting, persisted per song +
-/// profile — the chords stay in their original, stored form.
+/// default chord set, exactly as stored — no transposition control (that
+/// one belongs to the Instrumentalist layout).
 class GuitaristView extends ConsumerStatefulWidget {
   final SongModel song;
   final List<ChordSetModel> chordSets;
@@ -80,6 +77,8 @@ class _GuitaristViewState extends ConsumerState<GuitaristView> {
                   chordSets: widget.chordSets,
                   activeProfile: widget.activeProfile,
                   withCapo: true,
+                  // The guitarist has no transposition at all.
+                  withTransposition: false,
                 ),
               ),
               MusicianNotesView(

@@ -11,11 +11,12 @@ import 'package:app_projekt/features/song_viewer/presentation/widgets/lyrics_tex
 /// chord set rendered in monospace with all original whitespace preserved.
 ///
 /// The key and every chord are displayed **exactly as stored** — the app
-/// never re-derives them. When the active profile's "Pokaż transpozycję"
-/// flag is on (default on), the card additionally shows the semitone
-/// transposition control (-12..+12): an informational value the player
-/// dials into the instrument's Transpose setting (analogous to the capo
-/// for a guitarist), persisted per song + profile.
+/// never re-derives them. When [withTransposition] is set (Instrumentalist
+/// layout only) and the active profile's "Pokaż transpozycję" flag is on
+/// (default on), the card additionally shows the semitone transposition
+/// control (-12..+12): an informational value the player dials into the
+/// instrument's Transpose setting, persisted per song + profile. The
+/// Guitarist layout shows only the key and the capo.
 ///
 /// Shows an empty state (never raw `---` lyrics) when the song has no saved
 /// chord sets yet.
@@ -28,12 +29,18 @@ class ChordsCard extends ConsumerStatefulWidget {
   /// Instrumentalist layout has no capo at all).
   final bool withCapo;
 
+  /// Show the semitone transposition control (-12..+12) under the key/capo
+  /// header (Instrumentalist layout only — the Guitarist layout has no
+  /// transposition at all).
+  final bool withTransposition;
+
   const ChordsCard({
     super.key,
     required this.song,
     required this.chordSets,
     required this.activeProfile,
     this.withCapo = false,
+    this.withTransposition = false,
   });
 
   @override
@@ -119,14 +126,16 @@ class _ChordsCardState extends ConsumerState<ChordsCard> {
     final set = sets[index];
 
     // "Pokaż tonację" / "Pokaż kapodaster (Capo)" / "Pokaż transpozycję"
-    // settings toggles, scoped to the active musician profile.
+    // settings toggles, scoped to the active musician profile. The capo
+    // and transposition lines are layout-specific (guitarist /
+    // instrumentalist) and never render outside their own layout.
     final profileId = widget.activeProfile?.profileId ?? 'default';
     final showKey =
         ref.watch(chordsShowKeyProvider(profileId)).value ?? true;
     final showCapo = widget.withCapo &&
         (ref.watch(chordsShowCapoProvider(profileId)).value ?? true);
-    final showTransposition =
-        ref.watch(chordsShowTranspositionProvider(profileId)).value ?? true;
+    final showTransposition = widget.withTransposition &&
+        (ref.watch(chordsShowTranspositionProvider(profileId)).value ?? true);
 
     // The key and chords are shown exactly as stored — the transposition
     // value (shown by the control below) is informational only.
