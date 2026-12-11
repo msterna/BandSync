@@ -85,6 +85,20 @@ class ShowCapoNotifier extends ProfileBoolPrefNotifier {
 final chordsShowCapoProvider = AsyncNotifierProvider
     .family<ShowCapoNotifier, bool, String>(ShowCapoNotifier.new);
 
+/// Song view: show the transposition line. Reserved for the future
+/// guitarist / instrumentalist split of the chords view — the flag is
+/// persisted per profile so the layout can pick it up right away.
+/// Scoped to the active profile.
+class ShowTranspositionNotifier extends ProfileBoolPrefNotifier {
+  ShowTranspositionNotifier(super.profileId);
+
+  @override
+  String get prefName => 'show_transposition';
+}
+
+final chordsShowTranspositionProvider = AsyncNotifierProvider
+    .family<ShowTranspositionNotifier, bool, String>(ShowTranspositionNotifier.new);
+
 /// Song view: show the bottom tab bar ("Tekst | Akordy/Metronom | Notatki")
 /// in the song viewer. When off, pages are switched by dragging only.
 /// Scoped to the active profile.

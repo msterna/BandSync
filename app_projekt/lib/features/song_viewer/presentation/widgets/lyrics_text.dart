@@ -124,9 +124,47 @@ class LyricsText extends ConsumerWidget {
     );
   }
 
+  /// Shared AUTO-mode 2D auto-fit: the largest font size in
+  /// `[minAutoSize, maxAutoSize]` for which [fits] returns true, found with
+  /// a binary search (12 iterations). Callers supply the [TextPainter]
+  /// fitting criterion so different layouts can reuse the search:
+  ///
+  /// - [LyricsText] (continuous text / chords) checks the longest line and
+  ///   the whole block;
+  /// - the violinist title card checks the longest single WORD against the
+  ///   width (each title word sits on its own line, so no wrapping applies)
+  ///   and the stacked words against the height.
+  ///
+  /// The result is clamped to the readable minimum [minAutoSize]: very long
+  /// pieces stay oversized (and scrollable where wrapped) instead of
+  /// shrinking below legibility.
+  static double autoFitFontSize({
+    required double maxWidth,
+    required double maxHeight,
+    required bool Function(double fontSize) fits,
+    double maxAutoSize = 96.0,
+    double minAutoSize = 14.0,
+  }) {
+    if (maxWidth <= 0 || maxHeight <= 0) return minAutoSize;
+
+    if (fits(maxAutoSize)) return maxAutoSize;
+    if (!fits(minAutoSize)) return minAutoSize;
+
+    var low = minAutoSize;
+    var high = maxAutoSize;
+    for (var i = 0; i < 12; i++) {
+      final mid = (low + high) / 2;
+      if (fits(mid)) {
+        low = mid;
+      } else {
+        high = mid;
+      }
+    }
+    return math.min(low, maxAutoSize);
+  }
+
   /// Finds the largest font size (in the readable range, up to
-  /// [_maxAutoSize]) that renders the whole block inside the given 2D box
-  /// (binary search with [TextPainter]).
+  /// [_maxAutoSize]) that renders the whole block inside the given 2D box.
   ///
   /// A size is accepted only when BOTH hold:
   ///  * the widest single line measured without any width limit
@@ -136,10 +174,6 @@ class LyricsText extends ConsumerWidget {
   ///  * the full multi-line block laid out at [maxWidth] has
   ///    `textPainter.height <= maxHeight` (chords: the line count fits the
   ///    viewport height).
-  ///
-  /// The result is clamped to a readable minimum ([_minAutoSize], or
-  /// [_minAutoChordsSize] for monospace chord sheets): very long pieces
-  /// stay scrollable instead of shrinking below legibility.
   static double _autoFit({
     required String text,
     required double maxWidth,
@@ -147,8 +181,6 @@ class LyricsText extends ConsumerWidget {
     required bool monospace,
   }) {
     final minSize = monospace ? _minAutoChordsSize : _minAutoSize;
-
-    if (maxWidth <= 0 || maxHeight <= 0) return minSize;
 
     bool fits(double size) {
       final style = TextStyle(fontSize: size, height: 1.35);
@@ -170,19 +202,12 @@ class LyricsText extends ConsumerWidget {
       return block.height <= maxHeight;
     }
 
-    if (fits(_maxAutoSize)) return _maxAutoSize;
-    if (!fits(minSize)) return minSize;
-
-    var low = minSize;
-    var high = _maxAutoSize;
-    for (var i = 0; i < 12; i++) {
-      final mid = (low + high) / 2;
-      if (fits(mid)) {
-        low = mid;
-      } else {
-        high = mid;
-      }
-    }
-    return math.min(low, _maxAutoSize);
+    return autoFitFontSize(
+      maxWidth: maxWidth,
+      maxHeight: maxHeight,
+      fits: fits,
+      maxAutoSize: _maxAutoSize,
+      minAutoSize: minSize,
+    );
   }
 }

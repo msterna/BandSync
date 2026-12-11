@@ -7,16 +7,24 @@ import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
 import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 import 'package:app_projekt/features/song_viewer/presentation/providers/font_size_provider.dart';
+import 'package:app_projekt/features/musician_profiles/domain/entities/musician_role.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/drummer_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/instrumentalist_view.dart';
+import 'package:app_projekt/features/song_viewer/presentation/widgets/sound_engineer_view.dart';
+import 'package:app_projekt/features/song_viewer/presentation/widgets/violinist_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/vocalist_slides_view.dart';
 
 /// Song viewer routed by the active musician profile role:
 /// - Wokalista: single-slide presentation with six touch zones;
 /// - Perkusista (perkusja / drummer): Metronome / Lyrics / Notes cards;
-/// - Any other role or instrument (Instrumentalista, Gitara, Gitara basowa,
-///   Pianino, Klawisz, Skrzypce, …): always the InstrumentalistView with
-///   Chords / Lyrics / Notes cards — never a raw-text fallback.
+/// - Skrzypce (violinist): Lyrics / Title / Notes cards — the title card
+///   shows one word per line, scaled to the longest word, plus the key;
+/// - Realizator (sound engineer): a single screen with a large title and
+///   the editable engineer notes for the song + profile;
+/// - Any other role or instrument (Gitarzysta — for now —, Instrumentalista,
+///   Gitara, Gitara basowa, Pianino, Klawisz, …): always the
+///   InstrumentalistView with Chords / Lyrics / Notes cards — never a
+///   raw-text fallback.
 ///
 /// The Vocalist role gets a fully minimal screen: no app bar at all — only a
 /// discreet semi-transparent font-size icon centered at the top of the
@@ -86,8 +94,7 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
 
     return profileAsync.when(
       data: (profile) {
-        final role = profile?.role.toLowerCase() ?? '';
-        final isVocalist = role == 'wokalista';
+        final isVocalist = MusicianRole.isVocalist(profile?.role);
 
         return Scaffold(
           backgroundColor: const Color(0xFF0D0D0D),
@@ -132,10 +139,31 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
                   songId: song.id,
                 );
               }
-              if (role.contains('perkus') || role.contains('drummer')) {
+              if (MusicianRole.isDrummer(profile?.role)) {
                 return DrummerView(song: song, activeProfile: profile);
               }
-              // Every other role/instrument lands in the full
+              if (MusicianRole.isViolinist(profile?.role)) {
+                return chordSetsAsync.when(
+                  data: (chordSets) => ViolinistView(
+                    song: song,
+                    chordSets: chordSets,
+                    activeProfile: profile,
+                  ),
+                  loading: () => const Center(child: CircularProgressIndicator()),
+                  error: (error, stack) => Center(
+                    child: Text(
+                      'Błąd: $error',
+                      style: const TextStyle(color: Color(0xFFEDEDED)),
+                    ),
+                  ),
+                );
+              }
+              if (MusicianRole.isSoundEngineer(profile?.role)) {
+                return SoundEngineerView(song: song, activeProfile: profile);
+              }
+              // Every other role/instrument (Gitarzysta for now — it shares
+              // the current chords layout until it is split from
+              // Instrumentalista in a later step) lands in the full
               // instrumentalist layout — no raw-text fallback view.
               return chordSetsAsync.when(
                 data: (chordSets) => InstrumentalistView(

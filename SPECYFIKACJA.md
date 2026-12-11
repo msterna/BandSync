@@ -62,7 +62,7 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 
 ## 4. Profile muzyków (wielokrotni muzycy na jednym instrumencie)
 - Przy pierwszym uruchomieniu (oraz w ustawieniach) użytkownik tworzy/wybiera **Profil Muzyka** (`MusicianProfile`):
-  - **Kategoria roli:** `Wokalista`, `Instrumentalista` (Gitara, Gitara basowa, Perkusja/Perkusista, Skrzypce, Pianino, Klawisz) lub inne — każdy inny profil otrzymuje pełny układ instrumentalisty.
+  - **Kategoria roli:** `Wokalista`, `Gitarzysta`, `Instrumentalista` (Gitara, Gitara basowa, Pianino, Klawisz, …), `Perkusista`, `Skrzypce`, `Realizator` — lista ról do wyboru pochodzi z katalogu `MusicianRole`; każdy inny zapisany profil otrzymuje pełny układ instrumentalisty.
   - **Nazwa profilu (dowolna):** wielu muzyków na tym samym instrumencie, np. *„Gitara 1”*, *„Pianino”*, *„Wokal 1”*.
   - Każdy profil ma własne `profileId` — do notatek (`musician_notes`), przełączników widoku i domyślnych zestawów akordów (`chord_sets.defaultProfileIds`).
 
@@ -77,6 +77,18 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 
 ## 6. Widok piosenki — układ zależny od roli aktywnego profilu
 
+**Przełączniki widoczności widoku piosenki per profil** — każdą z flag `Tonacja`, `Capo`, `Transpozycja` oraz **dolny pasek zakładek** zapisuje się w `SharedPreferences` oddzielnie dla każdego `profileId` (klucz `profile_<nazwa>_<profileId>`, wartości domyślne włączone). Ekran Ustawień wyświetla wyłącznie przełączniki dotyczące roli aktywnego profilu (katalog `viewSettingsForRole`):
+
+| Rola | Przełączniki widoku |
+| --- | --- |
+| `Gitarzysta` | `Tonacja`, `Capo`, dolny pasek zakładek |
+| `Instrumentalista` (i inne role instrumentalne) | `Tonacja`, `Transpozycja`, dolny pasek zakładek |
+| `Skrzypce` | `Tonacja`, dolny pasek zakładek |
+| `Perkusista` | dolny pasek zakładek |
+| `Wokalista`, `Realizator` | brak |
+
+`Transpozycja` jest na razie przełącznikiem rezerwowym (zapisywanym per profil) — realna transpozycja wejdzie razem z podziałem wspólnego widoku akordów na `Gitarzysta`/`Instrumentalista` w kolejnym kroku.
+
 ### A. Wokalista — tryb slajdowy bez `AppBar`
 - Otwiera **widok slajdowy tekstu** (po slajdzie, bez akordów, separator `---`), z pełną nakładką **proporcjonalnej siatki 5 stref dotyku** `1/4 | 1/2 | 1/4` (pas górny i dolny po ćwierci ekranu, pas środkowy — połowa; siatka skaluje się z rozmiarem okna):
   1. **Pas górny (1/4), lewa połowa:** **powrót do Śpiewnika** (bezpieczne wyjście także gdy Master wymusił otwarcie utworu — fallback do `/home`).
@@ -89,20 +101,30 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 - Tryb `AUTO` skaluje tekst **w 2D w czasie rzeczywistym** (dopasowanie do szerokości i wysokości z rezerwą na dolny pas 1/4 i licznik slajdów).
 - Licznik `Slajd X / Y` w prawym dolnym rogu; haptyka przy zmianach slajdów.
 
-### B. Instrumentalista (Gitara, Bas, Pianino, Klawisz, Skrzypce…) — 3 przesuwane karty
+### B. Gitarzysta / Instrumentalista (Gitara, Bas, Pianino, Klawisz, …) — 3 przesuwane karty (tymczasowo wspólny układ)
 - `PageView` (`DraggablePageView` — obsługa palca, myszy, trackpada i stylusa) z **startem na karcie środkowej** (`initialPage: 1`):
   **`Tekst ← Akordy → Notatki`**
   1. **Karta 1 – Tekst ciągły:** cały tekst utworu łącznie (slajdy łączone po usunięciu `---`).
   2. **Karta 2 (środkowa, domyślna) – Akordy:** wybrany zestaw tonacji w czcionce `monospace` z zachowaniem 100% białych znaków; pasek szybkiego przełączania zapisanych zestawów tonacji/capo.
   3. **Karta 3 – Notatki muzyka:** notatki aktywnego profilu (`songId` + `profileId`), z możliwością podejrzenia notatek innych profili.
 - **Sceniczne notatki edytowane przez `LongPress`** na karcie notatek — arkusz edycji zapisywany przez `saveMusicianNoteProvider`.
-- **Przełączniki widoczności per profil** (zapisywane indywidualnie): `Tonacja`, `Capo` oraz **dolny pasek zakładek** (`PageTabBar Tekst | Akordy | Notatki` — po jego ukryciu karty przełączane są wyłącznie przeciąganiem).
-- Klinialne etykiety dolnego paska przerzucają bezpośrednio na daną kartę.
+- Dolny pasek zakładek (`PageTabBar Tekst | Akordy | Notatki`) — przełącznik widoczności per profil; po jego ukryciu karty przełączane są wyłącznie przeciąganiem.
+- Klikalne etykiety dolnego paska przerzucają bezpośrednio na daną kartę.
 
 ### C. Perkusista — 3 przesuwane karty z metronomem
 - Ten sam układ 3 kart ze **startem na karcie środkowej**: **`Tekst ← Metronom → Notatki`**.
 - **Karta Metronom (środkowa):** duży odczyt **BPM** i **metrum** (`songs.bpm`, `songs.timeSignature`), **lampka mrugająca w tempie BPM**, przełącznik włącz/wyłącz metronom (`metronomeProvider`).
 - Karty Tekst i Notatki — jak u instrumentalisty; LongPress otwiera edytor (z blokadą).
+
+### D. Skrzypce — 3 przesuwane karty (`ViolinistView`), zoptymalizowane pod słaby wzrok
+- Ten sam układ 3 kart ze **startem na karcie środkowej**: **`Tekst ← Tytuł → Notatki`**.
+- **Karta Tytuł (środkowa, domyślna):** brak akordów; na górze — jeśli profil włączył `Tonacja` — duża, wyraźna **tonacja** wybranego zestawu (domyślny dla profilu wg `defaultProfileIds`); w części zasadniczej **tytuł piosenki, każde słowo w osobnej linii**, wyśrodkowany i skalowany 2D `AUTO` (binary search `TextPainter`) tak, że **najdłuższe słowo** maksymalnie wypełnia szerokość ekranu, a wszystkie linie mieszczą się w oknie bez przewijania; ręczne tryby czcionki wybierają rozmiar stały.
+- Karty Tekst i Notatki — jak u instrumentalisty; LongPress otwiera edytor (z blokadą).
+
+### E. Realizator — pojedynczy ekran (`SoundEngineerView`)
+- **Brak bocznej karty notatek i dolnego paska zakładek** — jeden ekran: duży, wyraźny **tytuł piosenki** na górze oraz bezpośrednio poniżej pełna sekcja **notatek realizatora** dla danego utworu i profilu (`songId` + `profileId`).
+- Edycja notatek przez **`LongPress`** na ekranie lub dyskretną **ikonkę edycji** obok nagłówka sekcji — arkusz edycji zapisywany przez `saveMusicianNoteProvider`.
+- Bez aktywnego profilu `LongPress` otwiera edytor utworu (z blokadą sceniczną).
 
 ## 7. Śpiewnik (HomeScreen)
 - **Zwijany górny `AppBar`:** chowa się po dotknięciu ikony „oko” w rogu, a ponownie pokazuje przeciągnięciem w dół od górnej krawędzi — zwalnia placek na listę utworów.

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import 'package:app_projekt/features/backup/presentation/providers/backup_provider.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
+import 'package:app_projekt/features/musician_profiles/domain/entities/musician_role.dart';
 import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 import 'package:app_projekt/features/settings/data/providers/settings_providers.dart';
 import 'package:app_projekt/features/song_viewer/presentation/providers/font_size_provider.dart';
@@ -169,6 +170,15 @@ class SettingsScreen extends ConsumerWidget {
     final activeProfile = profileAsync.value;
     final viewProfileId = activeProfile?.profileId ?? 'default';
 
+    // Only the song-view toggles that apply to the active role are shown;
+    // each one is persisted under a per-profile SharedPreferences key.
+    final roleViewSettings = viewSettingsForRole(activeProfile?.role);
+    final roleViewSettingTiles = [
+      for (final setting in ProfileViewSetting.values)
+        if (roleViewSettings.contains(setting))
+          _ViewSettingTile(setting: setting, profileId: viewProfileId),
+    ];
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Ustawienia'),
@@ -276,50 +286,24 @@ class SettingsScreen extends ConsumerWidget {
           ),
           Card(
             margin: EdgeInsets.zero,
-            child: Column(
-              children: [
-                SwitchListTile(
-                  title: const Text('Pokaż tonację'),
-                  value:
-                      ref.watch(chordsShowKeyProvider(viewProfileId)).value ??
-                      true,
-                  onChanged: (value) => ref
-                      .read(chordsShowKeyProvider(viewProfileId).notifier)
-                      .setValue(value),
-                  activeThumbColor: const Color(0xFFFFB74D),
-                ),
-                const Divider(height: 1.0),
-                SwitchListTile(
-                  title: const Text('Pokaż kapodaster (Capo)'),
-                  value:
-                      ref.watch(chordsShowCapoProvider(viewProfileId)).value ??
-                      true,
-                  onChanged: (value) => ref
-                      .read(chordsShowCapoProvider(viewProfileId).notifier)
-                      .setValue(value),
-                  activeThumbColor: const Color(0xFFFFB74D),
-                ),
-                const Divider(height: 1.0),
-                SwitchListTile(
-                  title: const Text(
-                    'Pokaż dolny pasek zakładek w widoku utworu',
+            child: roleViewSettingTiles.isEmpty
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 16.0,
+                      vertical: 16.0,
+                    ),
+                    child: Text(
+                      'Ta rola nie ma przełączników widoku piosenki.',
+                    ),
+                  )
+                : Column(
+                    children: [
+                      for (var i = 0; i < roleViewSettingTiles.length; i++) ...[
+                        if (i > 0) const Divider(height: 1.0),
+                        roleViewSettingTiles[i],
+                      ],
+                    ],
                   ),
-                  subtitle: const Text(
-                    'Po wyłączeniu karty przełącza się przeciągnięciem',
-                  ),
-                  value: ref
-                      .watch(chordsShowBottomTabsProvider(viewProfileId))
-                      .value ??
-                      true,
-                  onChanged: (value) => ref
-                      .read(
-                        chordsShowBottomTabsProvider(viewProfileId).notifier,
-                      )
-                      .setValue(value),
-                  activeThumbColor: const Color(0xFFFFB74D),
-                ),
-              ],
-            ),
           ),
           const SizedBox(height: 24.0),
           Text(
@@ -387,6 +371,66 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 }
+/// One song-view visibility toggle scoped to the active musician profile.
+/// The backing flag lives in SharedPreferences under
+/// `profile_<name>_<profileId>` (see [settings_providers.dart]), so the same
+/// screen shows a different tile set depending on the active role.
+class _ViewSettingTile extends ConsumerWidget {
+  final ProfileViewSetting setting;
+  final String profileId;
+
+  const _ViewSettingTile({required this.setting, required this.profileId});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return switch (setting) {
+      ProfileViewSetting.key => SwitchListTile(
+          title: const Text('Pokaż tonację'),
+          value: ref.watch(chordsShowKeyProvider(profileId)).value ?? true,
+          onChanged: (value) => ref
+              .read(chordsShowKeyProvider(profileId).notifier)
+              .setValue(value),
+          activeThumbColor: const Color(0xFFFFB74D),
+        ),
+      ProfileViewSetting.capo => SwitchListTile(
+          title: const Text('Pokaż kapodaster (Capo)'),
+          value: ref.watch(chordsShowCapoProvider(profileId)).value ?? true,
+          onChanged: (value) => ref
+              .read(chordsShowCapoProvider(profileId).notifier)
+              .setValue(value),
+          activeThumbColor: const Color(0xFFFFB74D),
+        ),
+      ProfileViewSetting.transposition => SwitchListTile(
+          title: const Text('Pokaż transpozycję'),
+          value: ref
+              .watch(chordsShowTranspositionProvider(profileId))
+              .value ??
+              true,
+          onChanged: (value) => ref
+              .read(chordsShowTranspositionProvider(profileId).notifier)
+              .setValue(value),
+          activeThumbColor: const Color(0xFFFFB74D),
+        ),
+      ProfileViewSetting.bottomTabs => SwitchListTile(
+          title: const Text(
+            'Pokaż dolny pasek zakładek w widoku utworu',
+          ),
+          subtitle: const Text(
+            'Po wyłączeniu karty przełącza się przeciągnięciem',
+          ),
+          value: ref
+              .watch(chordsShowBottomTabsProvider(profileId))
+              .value ??
+              true,
+          onChanged: (value) => ref
+              .read(chordsShowBottomTabsProvider(profileId).notifier)
+              .setValue(value),
+          activeThumbColor: const Color(0xFFFFB74D),
+        ),
+    };
+  }
+}
+
 /// Font-size mode tile: shows the current mode and opens a menu with all
 /// five modes (AUTO / MAŁA / ŚREDNIA / DUŻA / BARDZO DUŻA). Selecting one
 /// persists it through [SongFontSizeModeNotifier] and instantly updates

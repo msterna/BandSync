@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
 import 'package:app_projekt/features/musician_profiles/presentation/view_models/profile_selection_view_model.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_profile_entity.dart';
+import 'package:app_projekt/features/musician_profiles/domain/entities/musician_role.dart';
 
 class ProfileSelectionScreen extends ConsumerStatefulWidget {
   const ProfileSelectionScreen({super.key, this.fromSettings = false});
@@ -288,13 +289,9 @@ class _ProfileFormDialogState extends ConsumerState<_ProfileFormDialog> {
             value: _selectedRole,
             isExpanded: true,
             hint: const Text('Wybierz rolę'),
-            items: const [
-              DropdownMenuItem(value: 'Wokalista', child: Text('Wokalista')),
-              DropdownMenuItem(
-                value: 'Instrumentalista',
-                child: Text('Instrumentalista'),
-              ),
-              DropdownMenuItem(value: 'Perkusista', child: Text('Perkusista')),
+            items: [
+              for (final role in MusicianRole.all)
+                DropdownMenuItem(value: role, child: Text(role)),
             ],
             onChanged: _saving
                 ? null
