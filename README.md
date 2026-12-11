@@ -6,13 +6,34 @@ Pełna specyfikacja funkcjonalna: [SPECYFIKACJA.md](SPECYFIKACJA.md).
 
 ## Kluczowe funkcje
 
-- **Widok zależny od roli profilu muzyka:**
-  - **Wokalista** — tryb slajdowy bez `AppBar`, skalowanie tekstu w 2D (`AUTO`) w czasie rzeczywistym i 6 stref dotyku (1. slajd, czarny ekran, powrót do Śpiewnika, poprzedni/następny slajd, LongPress → edytor).
-  - **Instrumentalista** — 3 przesuwane karty `Tekst ← Akordy → Notatki` ze startem na karcie środkowej; przełączniki widoczności `Tonacja`/`Capo`/zakładek per profil.
-  - **Perkusista** — 3 karty `Tekst ← Metronom → Notatki` z dużym odczytem BPM, metrum i lampką pulsującą w tempie.
+### Widok zależny od roli profilu muzyka (6 ról)
+
+| Rola | Dedykowany układ |
+|---|---|
+| **Wokalista** | Tryb slajdowy **bez `AppBar`** — po slajdzie (separator `---`), skalowanie tekstu **2D `AUTO`** w czasie rzeczywistym, proporcjonalna siatka **5 stref dotyku** `1/4 \| 1/2 \| 1/4` (góra: powrót do Śpiewnika / skok na 1. slajd, środek: poprzedni/następny slajd + LongPress → edytor, dół: **Czarny Ekran**), licznik `Slajd X / Y`. |
+| **Gitarzysta** (`GuitaristView`) | 3 przesuwane karty **`Tekst ← Akordy → Notatki`** ze startem na karcie środkowej; karta Akordy pokazuje **oryginalną `Tonację`** oraz **`Capo`** z domyślnego zestawu akordów profilu — **bez transpozycji wcale**. |
+| **Instrumentalista** (`InstrumentalistView` — także inne role instrumentalne: Gitara, Gitara basowa, Pianino, Klawisz…) | Te same 3 karty, ale **bez Capo**: oryginalna `Tonacja` + **kontrolka transpozycji −12..+12 półtonów** (`−1` / `+1`, klik w odczyt resetuje do 0) — wartość **informacyjna** dla ustawienia Transpose w instrumencie (akordy i tonacja zawsze w oryginalnym zapisie), trwale zapisana per `songId` + `profileId`, nieaktywna przy globalnej blokadzie scenicznej. |
+| **Perkusista** | 3 karty **`Tekst ← Metronom → Notatki`**: duży odczyt **BPM** i **metrum**, lampka pulsująca w tempie (akcent na 1. bicie), sceniczny START/STOP, szybkie przyciski tempa (±1/±5) i opcja **auto-startu** metronomu per utwór. |
+| **Skrzypce** (`ViolinistView`) | 3 karty **`Tekst ← Tytuł → Notatki`** — zoptymalizowane pod słaby wzrok: karta Tytuł bez akordów, na górze duża **`Tonacja`**, niżej tytuł utworu **każde słowo w osobnej linii**, skalowany 2D `AUTO` tak, że najdłuższe słowo wypełnia szerokość karty. |
+| **Realizator** (`SoundEngineerView`) | Pojedynczy ekran **bez** dolnego paska zakładek: duży tytuł utworu + sekcja **notatek realizatora** per utwór i profil, edycja przez `LongPress` lub dyskretną ikonkę edycji. |
+
+### Per-profilowe przełączniki widoku i tryb poziomy
+
+- **Przełączniki widoczności widoku piosenki per profil** (zapis w `SharedPreferences`, klucz `profile_<nazwa>_<profileId>`, domyślnie włączone); ekran Ustawień pokazuje wyłącznie przełączniki dotyczące roli aktywnego profilu (`viewSettingsForRole`):
+
+  | Rola | Przełączniki |
+  |---|---|
+  | `Gitarzysta` | `Tonacja`, `Capo`, dolny pasek zakładek |
+  | `Instrumentalista` (i inne role instrumentalne) | `Tonacja`, `Transpozycja`, dolny pasek zakładek |
+  | `Skrzypce` | `Tonacja`, dolny pasek zakładek |
+  | `Perkusista` | dolny pasek zakładek |
+  | `Wokalista`, `Realizator` | brak |
+
+- **Dolny pasek zakładek** (`PageTabBar`) przełącza karty kliknięciem etykiety (po jego ukryciu — wyłącznie przeciąganie); działa też na myszy/trackpadzie/stylusie.
+- **Tryb poziomy (Landscape) / Dynamic Island:** w poziomie wcięcie boczne jest asymetryczne (~59 px po stronie Dynamic Island, ~20 px po przeciwnej) — cała zawartość widoków scenicznych (tekst, akordy, nagłówki `Tonacja`/`Capo`/`Transpozycja`, przyciski i dolny pasek zakładek) jest obejmowana przez `SafeArea` (margines lewy i prawy oraz dolny), niezależnie od strony wyspy; dopasowanie czcionki **`AUTO`** (2D binary search `TextPainter`) mierzy przestrzeń **wewnątrz** `SafeArea`, nigdy pełny `MediaQuery.size` sprzed niej. Wyjątek: Wokalista — siatka stref dotyku pokrywa cały ekran, a treść slajdu, licznik i ikonka czcionki mają własne `SafeArea`.
 - **Śpiewnik:** zwijany `AppBar`, wyszukiwarka 2-stopniowa (tytuły/alternatywy/tagi → treść) z podglądem trafionej linijki tekstu, szachownica liter i boczny pasek szybkiego przewijania ze skokiem `#` do tagów.
-- **Wiele zestawów akordów na utwór** z przypisaniem domyślnego zestawu do profili; brak transpozycji; 100% zachowanie białych znaków w czcionce `monospace`.
-- **Sieć Wi-Fi (Master/Klient):** serwer na `shelf_web_socket` z rozgłoszeniem mDNS (`bonsoir`), klient z historią zapisanych serwerów, śledzenie na żywo (utwór i slajd) oraz dwukierunkowa synchronizacja lokalnej bazy SQLite z ekranem diff dla konfliktów.
+- **Wiele zestawów akordów na utwór** z przypisaniem domyślnego zestawu do profili; 100% zachowanie białych znaków w czcionce `monospace`; transpozycja ma charakter wyłącznie informacyjny (nigdy nie przelicza akordów ani tonacji).
+- **Sieć Wi-Fi (Master/Klient):** serwer na `shelf_web_socket` z rozgłoszeniem mDNS (`bonsoir`), klient z historią zapisanych serwerów, śledzenie na żywo (utwór i slajd) oraz dwukierunkowa synchronizacja lokalnej bazy SQLite z ekranem diff dla konfliktów i inteligentnym łączeniem profili.
 - **Edytor i import:** tytuły alternatywne, tagi, notatki per profil, import `.pptx`/`.ppsx`, ZIP `.txt` (format Funtownika) i `.json`.
 - **Wiele profili muzyków** na jednym instrumencie (np. „Gitara 1”, „Gitara 2”), każdy ze własnymi notatkami i przełącznikami widoku.
 
@@ -20,13 +41,13 @@ Pełna specyfikacja funkcjonalna: [SPECYFIKACJA.md](SPECYFIKACJA.md).
 
 | Warstwa | Technologia |
 |---|---|
-| Framework | Flutter 3.x, Material 3, Dart (null-safe) |
+| Framework | Flutter 3.x, Material 3, Dart (null-safe); widgety MUI z pakietu `material_ui` (`package:material_ui/material_ui.dart` zamiast `flutter/material.dart`) |
 | Architektura | feature-first (`features/<nazwa>/{data,domain,presentation}`) |
 | Stan | `flutter_riverpod` 3.5 (`NotifierProvider` + `AsyncValue.when`) |
 | Nawigacja | `go_router` |
 | Baza danych | `drift` (SQLite), schemat **v3**; na Web przez WASM (`sqlite3_wasm`, worker `drift_worker.js`) |
 | Sieć | `shelf` + `shelf_web_socket` (Master), `bonsoir` (mDNS `_bandsync._tcp`), `web_socket_channel` |
-| Pozostałe | `wakelock_plus`, `file_picker`, `archive`, `xml`, `uuid`, `freezed`, `shared_preferences` |
+| Pozostałe | `wakelock_plus`, `file_picker`, `archive`, `xml`, `uuid`, `freezed`, `shared_preferences`, `path_provider` |
 
 ## Struktura projektu
 
@@ -36,27 +57,33 @@ app-projekt/
 ├── README.md
 └── app_projekt/
     ├── lib/
-    │   ├── core/             # baza danych (Drift v3), motywy, usługi, stałe
-    │   ├── shared/           # wspólne widgety
+    │   ├── core/             # baza danych (Drift v3), usługi
     │   └── features/         # songs, song_viewer, song_editor,
     │                         # musician_profiles, network, settings, backup, import
+    ├── test/                 # testy widgetowe i jednostkowe
     ├── web/                  # support Web: drift_worker.js + sqlite3.wasm
     └── pubspec.yaml
 ```
 
-## Uruchomienie
+## Uruchomienie i testy
 
 ```bash
 cd app_projekt
 flutter pub get
-dart run build_runner build --delete-conflicting-outputs   # generowanie kodu Drift/freezed
 flutter run            # lub: flutter run -d chrome (Web)
 ```
 
-Szybki test statyczny:
+Kod generowany Drift/freezed (`.g.dart`, `.freezed.dart`) jest **za-commitowany do repozytorium** — `build_runner` uruchamia się tylko po zmianie modeli bazy lub klas `freezed`:
 
 ```bash
-flutter analyze
+dart run build_runner build --delete-conflicting-outputs
 ```
 
-Wymagany Flutter 3.x; do pracy sieciowej urządzenia muszą znajdować się w tej samej sieci Wi-Fi (na macOS/iOS zezwól na mDNS/Bonjour).
+Weryfikacja (kryterium przyjęcia zmian):
+
+```bash
+flutter analyze        # bez ostrzeżeń i błędów
+flutter test           # wszystkie testy widgetowe i jednostkowe
+```
+
+Wymagany Flutter 3.x (Dart ^3.14); do pracy sieciowej urządzenia muszą znajdować się w tej samej sieci Wi-Fi (na macOS/iOS zezwól na mDNS/Bonjour).
