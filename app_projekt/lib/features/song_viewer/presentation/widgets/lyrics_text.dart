@@ -52,22 +52,34 @@ class LyricsText extends ConsumerWidget {
           error: (_, _) => SongFontSizeMode.medium,
         );
 
-    // Reading the screen size here makes this widget rebuild directly on
+    // Reading the media query here makes this widget rebuild directly on
     // window resizes, so AUTO mode re-fits immediately even in layouts
-    // whose constraints do not change on their own.
-    final screenSize = MediaQuery.sizeOf(context);
+    // whose constraints do not change on their own. The fallback box is
+    // the SAFE area, never the raw screen size: in landscape the
+    // left/right padding is the Dynamic Island / notch and must not be
+    // counted as usable space.
+    final mediaQuery = MediaQuery.of(context);
+    // Named `mediaPadding` (not `padding`!) — this must not shadow the
+    // widget's own [padding] field used for the text box below.
+    final mediaPadding = mediaQuery.padding;
+    final safeWidth = mediaQuery.size.width -
+        math.max(0.0, mediaPadding.left + mediaPadding.right);
+    final safeHeight = mediaQuery.size.height -
+        math.max(0.0, mediaPadding.top + mediaPadding.bottom);
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        // Card window: the actual size available above the scroll views.
-        // Falls back to the screen size only when the parent hands out an
-        // unbounded axis (e.g. a surrounding scroll view).
+        // Card window: the actual size available above the scroll views
+        // (inside the surrounding SafeArea, so the Dynamic Island insets
+        // are already excluded). Falls back to the safe area only when the
+        // parent hands out an unbounded axis (e.g. a surrounding scroll
+        // view).
         final viewportWidth = constraints.maxWidth.isFinite
             ? constraints.maxWidth
-            : screenSize.width;
+            : safeWidth;
         final viewportHeight = constraints.maxHeight.isFinite
             ? constraints.maxHeight
-            : screenSize.height;
+            : safeHeight;
 
         // The text box lives inside [padding]; AUTO must fit both
         // dimensions of that box, and non-horizontal layouts must also

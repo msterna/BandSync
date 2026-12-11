@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -203,18 +205,28 @@ class _AutoSizedTitle extends ConsumerWidget {
           error: (_, _) => SongFontSizeMode.medium,
         );
 
-    // Rebuilds directly on window resizes, like [LyricsText].
-    final screenSize = MediaQuery.sizeOf(context);
+    // Rebuilds directly on window resizes, like [LyricsText]. The fallback
+    // box is the SAFE area, never the raw screen size: in landscape the
+    // left/right padding is the Dynamic Island / notch and must not be
+    // counted as usable space.
+    final mediaQuery = MediaQuery.of(context);
+    final mediaPadding = mediaQuery.padding;
+    final safeWidth = mediaQuery.size.width -
+        math.max(0.0, mediaPadding.left + mediaPadding.right);
+    final safeHeight = mediaQuery.size.height -
+        math.max(0.0, mediaPadding.top + mediaPadding.bottom);
     final word = longestWord ?? '';
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        // The constraints already come from inside the surrounding
+        // SafeArea, so the Dynamic Island insets are excluded.
         final viewportWidth = constraints.maxWidth.isFinite
             ? constraints.maxWidth
-            : screenSize.width;
+            : safeWidth;
         final viewportHeight = constraints.maxHeight.isFinite
             ? constraints.maxHeight
-            : screenSize.height;
+            : safeHeight;
 
         final fixedSize = mode.fixedSize;
         final fontSize = fixedSize ??

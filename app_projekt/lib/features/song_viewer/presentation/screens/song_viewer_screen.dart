@@ -99,6 +99,87 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
     return profileAsync.when(
       data: (profile) {
         final isVocalist = MusicianRole.isVocalist(profile?.role);
+        final stageBody = songAsync.when(
+          data: (song) {
+            if (song == null) {
+              return const Center(
+                child: Text(
+                  'Piosenka nie znaleziona',
+                  style: TextStyle(color: Color(0xFFEDEDED)),
+                ),
+              );
+            }
+
+            if (isVocalist) {
+              return VocalistSlidesView(
+                slides: _splitSlides(song.lyrics),
+                songId: song.id,
+              );
+            }
+            if (MusicianRole.isDrummer(profile?.role)) {
+              return DrummerView(song: song, activeProfile: profile);
+            }
+            if (MusicianRole.isViolinist(profile?.role)) {
+              return chordSetsAsync.when(
+                data: (chordSets) => ViolinistView(
+                  song: song,
+                  chordSets: chordSets,
+                  activeProfile: profile,
+                ),
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (error, stack) => Center(
+                  child: Text(
+                    'Błąd: $error',
+                    style: const TextStyle(color: Color(0xFFEDEDED)),
+                  ),
+                ),
+              );
+            }
+            if (MusicianRole.isSoundEngineer(profile?.role)) {
+              return SoundEngineerView(song: song, activeProfile: profile);
+            }
+            if (MusicianRole.isGuitarist(profile?.role)) {
+              return chordSetsAsync.when(
+                data: (chordSets) => GuitaristView(
+                  song: song,
+                  chordSets: chordSets,
+                  activeProfile: profile,
+                ),
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (error, stack) => Center(
+                  child: Text(
+                    'Błąd: $error',
+                    style: const TextStyle(color: Color(0xFFEDEDED)),
+                  ),
+                ),
+              );
+            }
+            // Every other role/instrument (Instrumentalista, Gitara,
+            // Pianino, …) lands in the full instrumentalist layout — no
+            // raw-text fallback view.
+            return chordSetsAsync.when(
+              data: (chordSets) => InstrumentalistView(
+                song: song,
+                chordSets: chordSets,
+                activeProfile: profile,
+              ),
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (error, stack) => Center(
+                child: Text(
+                  'Błąd: $error',
+                  style: const TextStyle(color: Color(0xFFEDEDED)),
+                ),
+              ),
+            );
+          },
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, stack) => Center(
+            child: Text(
+              'Błąd: $error',
+              style: const TextStyle(color: Color(0xFFEDEDED)),
+            ),
+          ),
+        );
 
         return Scaffold(
           backgroundColor: const Color(0xFF0D0D0D),
@@ -126,87 +207,16 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
                   elevation: 0,
                   actions: [_buildFontSizeAction()],
                 ),
-          body: songAsync.when(
-            data: (song) {
-              if (song == null) {
-                return const Center(
-                  child: Text(
-                    'Piosenka nie znaleziona',
-                    style: TextStyle(color: Color(0xFFEDEDED)),
-                  ),
-                );
-              }
-
-              if (isVocalist) {
-                return VocalistSlidesView(
-                  slides: _splitSlides(song.lyrics),
-                  songId: song.id,
-                );
-              }
-              if (MusicianRole.isDrummer(profile?.role)) {
-                return DrummerView(song: song, activeProfile: profile);
-              }
-              if (MusicianRole.isViolinist(profile?.role)) {
-                return chordSetsAsync.when(
-                  data: (chordSets) => ViolinistView(
-                    song: song,
-                    chordSets: chordSets,
-                    activeProfile: profile,
-                  ),
-                  loading: () => const Center(child: CircularProgressIndicator()),
-                  error: (error, stack) => Center(
-                    child: Text(
-                      'Błąd: $error',
-                      style: const TextStyle(color: Color(0xFFEDEDED)),
-                    ),
-                  ),
-                );
-              }
-              if (MusicianRole.isSoundEngineer(profile?.role)) {
-                return SoundEngineerView(song: song, activeProfile: profile);
-              }
-              if (MusicianRole.isGuitarist(profile?.role)) {
-                return chordSetsAsync.when(
-                  data: (chordSets) => GuitaristView(
-                    song: song,
-                    chordSets: chordSets,
-                    activeProfile: profile,
-                  ),
-                  loading: () => const Center(child: CircularProgressIndicator()),
-                  error: (error, stack) => Center(
-                    child: Text(
-                      'Błąd: $error',
-                      style: const TextStyle(color: Color(0xFFEDEDED)),
-                    ),
-                  ),
-                );
-              }
-              // Every other role/instrument (Instrumentalista, Gitara,
-              // Pianino, …) lands in the full instrumentalist layout — no
-              // raw-text fallback view.
-              return chordSetsAsync.when(
-                data: (chordSets) => InstrumentalistView(
-                  song: song,
-                  chordSets: chordSets,
-                  activeProfile: profile,
-                ),
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (error, stack) => Center(
-                  child: Text(
-                    'Błąd: $error',
-                    style: const TextStyle(color: Color(0xFFEDEDED)),
-                  ),
-                ),
-              );
-            },
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (error, stack) => Center(
-              child: Text(
-                'Błąd: $error',
-                style: const TextStyle(color: Color(0xFFEDEDED)),
-              ),
-            ),
-          ),
+          // Non-vocalist roles: the whole card layout (chords, the
+          // Tonacja/Capo/Transpozycja headers, and the bottom PageTabBar)
+          // stays inside the safe area. In landscape the left/right insets
+          // are the Dynamic Island / notch, so nothing may slide under
+          // them. The top inset is already consumed by the AppBar. The
+          // vocalist stays full-bleed: its touch zones cover the whole
+          // screen and the slide content carries its own SafeArea.
+          body: isVocalist
+              ? stageBody
+              : SafeArea(child: stageBody),
         );
       },
       loading: () => const Scaffold(
