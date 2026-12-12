@@ -7,6 +7,10 @@
 //    long chord line the fitted text must never cross the right screen
 //    edge (no horizontal scrolling), and the transposition control must
 //    only appear in the instrumentalist layout.
+// 3. Very long (85-glyph) chord lines — on the real iPhone these lines
+//    overflowed the screen in both orientations because the old 13 px
+//    legibility floor was too high for them; the chord floor is now 6 px
+//    and AUTO must fit them (no horizontal scrolling on the device).
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,6 +26,7 @@ import 'package:app_projekt/features/songs/data/models/song_model.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/draggable_page_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/guitarist_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/instrumentalist_view.dart';
+import 'package:app_projekt/features/song_viewer/presentation/widgets/lyrics_text.dart';
 
 /// A long single chord line (49 chars): wide enough that AUTO mode must
 /// shrink the font far below the 96 px upper bound, yet narrow enough to
@@ -137,6 +142,71 @@ ChordSetModel _portraitChordSet(MusicianProfileEntity profile) {
     isDefault: true,
     defaultProfileIds: [profile.profileId],
   );
+}
+
+/// A very long, realistic single chord line — exactly 85 characters of
+/// single-space-separated chords, the shape of a real guitarist sheet
+/// where a whole bar of chords sits on one line above the lyrics. At the
+/// old 13 px floor an 85-glyph Menlo line (0.6 em/glyph) is ~663 px wide
+/// and can never fit the 359 px portrait fit box, so AUTO had to clamp at
+/// 13 px and the line spilled into a horizontal scroll on the real
+/// device.
+const String _veryLongChordLine =
+    'Am G F E D C B Bm A G F E D C B Am G F E D C B Bm A G F E D C B Am G F E D C B Bm A G';
+
+/// A long chord line that fits the narrow portrait fit box at the new 6 px
+/// chord floor (exactly 59 characters: 359 / 59 = 6.08 px) — the longest
+/// line the 1.0 em/glyph widget-test font can fit in portrait at the floor,
+/// so it is the strongest deterministic portrait fit guard.
+const String _portraitFitChordLine =
+    'Am G F E D C B Bm A G F E D C B Am G F E D C B Bm A G F E D';
+
+/// Wide iPhone (15 Pro) landscape: 852 x 393 logical px, Dynamic Island
+/// left inset 59 px, notch right inset 20 px, home-indicator top/bottom
+/// insets 34 px — the horizontal insets must not be counted as usable
+/// width by the AUTO fit.
+const Size _landscapeSize = Size(852, 393);
+const EdgeInsets _landscapePadding =
+    EdgeInsets.only(left: 59, right: 20, top: 34, bottom: 34);
+
+/// Pumps [view] (GuitaristView / InstrumentalistView) on the wide
+/// landscape iPhone viewport, wrapped in a SafeArea exactly like the real
+/// [SongViewerScreen] does for non-vocalist roles. The font mode is forced
+/// to AUTO via SharedPreferences.
+Future<void> _pumpLandscapeView(
+  WidgetTester tester,
+  AppDatabase database,
+  Widget view,
+) async {
+  tester.view.physicalSize = Size(
+    _landscapeSize.width * _portraitPixelRatio,
+    _landscapeSize.height * _portraitPixelRatio,
+  );
+  tester.view.devicePixelRatio = _portraitPixelRatio;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [appDatabaseProvider.overrideWithValue(database)],
+      child: MaterialApp(
+        theme: ThemeData(useMaterial3: true),
+        home: Scaffold(
+          backgroundColor: const Color(0xFF0D0D0D),
+          body: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                size: _landscapeSize,
+                padding: _landscapePadding,
+              ),
+              child: SafeArea(child: view),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
 }
 
 /// Pumps [view] (GuitaristView / InstrumentalistView) on the narrow
@@ -420,6 +490,209 @@ void main() {
         20,
         what: 'continuous lyrics',
       );
+
+      await database.close();
+    });
+  });
+
+  group('AUTO font fit for very long (85-glyph) chord lines', () {
+    // Real-device observation this group guards (step 4B-9): on the real
+    // iPhone the 65-90 glyph chord lines did not fit the screen width in
+    // portrait OR landscape — the old 13 px legibility floor was above
+    // the size a long line actually needs (Menlo is 0.6 em/glyph, so an
+    // 85-glyph line needs only ~7 px for the 359 px portrait fit box),
+    // AUTO clamped at 13 px, and the line spilled into the horizontal
+    // scroll. The chord floor is now 6 px, so the binary search can
+    // shrink to a size that genuinely fits.
+    //
+    // Font-metric caveat: the widget-test font is 1.0 em/glyph
+    // (Ahem-like) — STRICTER than device Menlo. In that font the
+    // 85-glyph line needs 359 / 85 = 4.2 px to fit portrait (below even
+    // the new 6 px floor, so the fitted size lands ON the floor and the
+    // line stays scrollable in the TEST only — on the device the same
+    // line fits at ~7.03 px, no scroll) and 739 / 85 = 8.69 px to fit
+    // landscape (a genuine fitted size, below 10 px).
+    //
+    // Fit boxes (screen - safe insets - 2 x 16 px card padding - 2 px
+    // slack): portrait 393 - 32 - 2 = 359 px; landscape 852 - 59 - 20
+    // - 32 - 2 = 739 px.
+
+    ChordSetModel chordSetWith(MusicianProfileEntity profile, String chords) {
+      return ChordSetModel(
+        songId: 'song-1',
+        key: 'Am',
+        capo: 2,
+        chords: chords,
+        isDefault: true,
+        defaultProfileIds: [profile.profileId],
+      );
+    }
+
+    /// The rendered font size of the chord line found by [finder].
+    double renderedFontSize(WidgetTester tester, Finder finder) {
+      final text = tester.widget<Text>(finder);
+      return text.style!.fontSize!;
+    }
+
+    /// The horizontal scroll view inside the chords card's LyricsText
+    /// (the [Scrollable] built by the [SingleChildScrollView] — that
+    /// widget is stateless, its state lives on the [Scrollable]).
+    ScrollableState chordsScrollView(WidgetTester tester) {
+      return tester.state<ScrollableState>(
+        find.descendant(
+          of: find.byType(LyricsText),
+          matching: find.byType(Scrollable),
+        ),
+      );
+    }
+
+    test(
+        'fitChordFontSize: 85-glyph line fits below 10 px in both fit boxes',
+        () {
+      // Portrait fit box: 359 / 85 = 4.2 px in the 1.0 em test font —
+      // below the 6 px floor, so the result IS the floor. The old 13 px
+      // floor is gone: the size dropped below 10 px.
+      final portraitSize = LyricsText.fitChordFontSize(
+        text: _veryLongChordLine,
+        maxWidth: 359,
+        maxHeight: 634,
+      );
+      expect(portraitSize, closeTo(6.0, 0.001));
+      expect(portraitSize, lessThan(10.0));
+
+      // Landscape fit box: 739 / 85 = 8.69 px — a genuine fitted size,
+      // below 10 px and above the floor.
+      final landscapeSize = LyricsText.fitChordFontSize(
+        text: _veryLongChordLine,
+        maxWidth: 739,
+        maxHeight: 250,
+      );
+      expect(landscapeSize, lessThan(10.0));
+      expect(landscapeSize, greaterThan(6.0));
+    });
+
+    testWidgets(
+        'GuitaristView portrait: 85-glyph line drops to the 6 px floor '
+        '(below the old 13 px)', (tester) async {
+      final database = AppDatabase(NativeDatabase.memory());
+      final profile = _profile('Gitara');
+      await _pumpPortraitView(
+        tester,
+        database,
+        GuitaristView(
+          song: _portraitSong(),
+          chordSets: [chordSetWith(profile, _veryLongChordLine)],
+          activeProfile: profile,
+        ),
+      );
+
+      // The fitted size is the 6 px chord floor (359 / 85 = 4.2 px would
+      // be needed in the 1.0 em test font) — far below the old 13 px
+      // floor and below 10 px. On the device (Menlo 0.6 em) the same
+      // line fits at ~7.03 px.
+      final fontSize =
+          renderedFontSize(tester, find.text(_veryLongChordLine));
+      expect(fontSize, closeTo(6.0, 0.01));
+      expect(fontSize, lessThan(10.0));
+
+      // The line starts at the card's 16 px left margin...
+      final renderBox =
+          tester.renderObject(find.text(_veryLongChordLine)) as RenderBox;
+      final leftEdge = renderBox.localToGlobal(Offset.zero).dx;
+      expect(leftEdge, closeTo(16.0, 0.5));
+
+      // ...and in the TEST (1.0 em font, stricter than Menlo) it is
+      // wider than the 359 px fit box, so the safety-net scroll view can
+      // scroll; on the device the line fits and the extent is zero.
+      expect(
+        chordsScrollView(tester).position.maxScrollExtent,
+        greaterThan(0),
+      );
+
+      await database.close();
+    });
+
+    testWidgets(
+        'GuitaristView portrait: 59-glyph line fits 100% inside the '
+        '16 px margins at a size below 10 px', (tester) async {
+      final database = AppDatabase(NativeDatabase.memory());
+      final profile = _profile('Gitara');
+      await _pumpPortraitView(
+        tester,
+        database,
+        GuitaristView(
+          song: _portraitSong(),
+          chordSets: [chordSetWith(profile, _portraitFitChordLine)],
+          activeProfile: profile,
+        ),
+      );
+
+      // 359 / 59 = 6.08 px: below 10 px, above the floor — a genuine
+      // fitted size.
+      final fontSize =
+          renderedFontSize(tester, find.text(_portraitFitChordLine));
+      expect(fontSize, lessThan(10.0));
+      expect(fontSize, greaterThan(6.0));
+
+      // The line TOGETHER WITH ITS 16 px margins on both sides fits
+      // 100% on the 393 px screen.
+      _expectTextWithinMargins(
+        tester,
+        find.text(_portraitFitChordLine),
+        16,
+        what: 'chord line',
+      );
+
+      // Zero horizontal scroll extent: the margins cannot be dragged off
+      // the screen edge.
+      expect(chordsScrollView(tester).position.maxScrollExtent, 0);
+
+      await database.close();
+    });
+
+    testWidgets(
+        'GuitaristView landscape: 85-glyph line fits 100% on the 852 px '
+        'screen at a size below 10 px', (tester) async {
+      final database = AppDatabase(NativeDatabase.memory());
+      final profile = _profile('Gitara');
+      await _pumpLandscapeView(
+        tester,
+        database,
+        GuitaristView(
+          song: _portraitSong(),
+          chordSets: [chordSetWith(profile, _veryLongChordLine)],
+          activeProfile: profile,
+        ),
+      );
+
+      // 739 / 85 = 8.69 px: below 10 px, above the floor.
+      final fontSize =
+          renderedFontSize(tester, find.text(_veryLongChordLine));
+      expect(fontSize, lessThan(10.0));
+      expect(fontSize, greaterThan(6.0));
+
+      // Inside the card's 16 px margins...
+      _expectTextWithinMargins(
+        tester,
+        find.text(_veryLongChordLine),
+        16,
+        what: 'chord line',
+      );
+
+      // ...and fully to the RIGHT of the Dynamic Island safe edge: the
+      // line may not run under the 59 px island inset.
+      final renderBox =
+          tester.renderObject(find.text(_veryLongChordLine)) as RenderBox;
+      final leftEdge = renderBox.localToGlobal(Offset.zero).dx;
+      expect(
+        leftEdge,
+        greaterThanOrEqualTo(_landscapePadding.left + 16 - 0.5),
+        reason: 'chord line left edge at $leftEdge px is under the '
+            '${_landscapePadding.left} px Dynamic Island inset',
+      );
+
+      // Zero horizontal scroll extent in the fitted landscape layout.
+      expect(chordsScrollView(tester).position.maxScrollExtent, 0);
 
       await database.close();
     });

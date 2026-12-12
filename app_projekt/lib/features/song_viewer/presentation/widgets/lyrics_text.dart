@@ -17,8 +17,9 @@ import 'package:app_projekt/features/song_viewer/presentation/providers/font_siz
 /// never crosses the screen edge and the horizontal scroll view below
 /// stays at zero scroll extent. When [horizontal] is set the block keeps
 /// [Text.softWrap] disabled (chords: exact whitespace) and scrolls
-/// horizontally only as a safety net (manual font sizes, oversized
-/// content below the legibility floor).
+/// horizontally only as a safety net for manual font sizes: in AUTO mode
+/// the chord floor (6 px) is low enough that even a 90-glyph line fits a
+/// 393 px portrait screen, so a fitted chord sheet never scrolls.
 class LyricsText extends ConsumerWidget {
   final String text;
   final Color color;
@@ -51,14 +52,33 @@ class LyricsText extends ConsumerWidget {
   /// extent and the margins can never be dragged off screen.
   static const double autoFitSlackPx = 2.0;
 
-  /// Readable lower bounds for AUTO: very long pieces stay scrollable
-  /// instead of shrinking below legibility (14 px continuous text,
-  /// 13 px monospace chord sheets).
+  /// Readable lower bound for AUTO continuous text: very long lyrics stay
+  /// scrollable instead of shrinking below legibility.
   static const double _minAutoSize = 14.0;
-  static const double _minAutoChordsSize = 13.0;
+
+  /// Lower bound for AUTO monospace chord sheets — deliberately far below
+  /// the continuous-text floor. A chord line is a fixed-width diagram, not
+  /// prose: on a narrow screen (393 px portrait, safe width minus the 16 px
+  /// card margins is 359 px) a long spaced-out line must shrink to the full
+  /// safe width — in Menlo (0.6 em/glyph) an 85-glyph line fits at ~7 px
+  /// — instead of stopping at 13 px, spilling out of the screen and
+  /// forcing a horizontal scroll. Only manual font sizes keep the
+  /// scrollable fallback; AUTO always fits.
+  static const double _minAutoChordsSize = 6.0;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Chord sheets are stored with whitespace preserved verbatim. A tab
+    // typed or pasted into the editor would be measured by the AUTO
+    // TextPainter with Flutter's own tab stops but rendered by iOS
+    // CoreText with its own, and the two widths disagree — exactly the
+    // measure/render mismatch that lets a "fitted" line cross the screen
+    // edge. Normalize tabs to single spaces in the monospace (chord) path
+    // so measurement and render always agree. Wrapped lyrics keep their
+    // original characters: there the width of a tab line never escapes
+    // the viewport because the text reflows anyway.
+    final text = monospace ? this.text.replaceAll('\t', ' ') : this.text;
+
     final mode = ref
         .watch(songFontSizeModeProvider)
         .when(
@@ -187,9 +207,10 @@ class LyricsText extends ConsumerWidget {
   ///   width (each title word sits on its own line, so no wrapping applies)
   ///   and the stacked words against the height.
   ///
-  /// The result is clamped to the readable minimum [minAutoSize]: very long
-  /// pieces stay oversized (and scrollable where wrapped) instead of
-  /// shrinking below legibility.
+  /// The result is clamped to the minimum [minAutoSize]: continuous lyrics
+  /// stay oversized (and scrollable where wrapped) instead of shrinking
+  /// below legibility, while chord sheets pass a lower
+  /// [_minAutoChordsSize] so very long lines fit instead of scrolling.
   static double autoFitFontSize({
     required double maxWidth,
     required double maxHeight,
@@ -213,6 +234,28 @@ class LyricsText extends ConsumerWidget {
       }
     }
     return math.min(low, maxAutoSize);
+  }
+
+  /// The AUTO font size a monospace chord sheet of [text] gets inside a
+  /// [maxWidth] x [maxHeight] box: the largest size (down to the
+  /// [_minAutoChordsSize] floor) for which every line — whitespace
+  /// included — fits both dimensions. Public so tests can assert the
+  /// fitted size of a concrete line against a concrete box without
+  /// pumping the full view (the measurement goes through the exact
+  /// rendering style: Menlo, letterSpacing 0.0, height 1.35).
+  static double fitChordFontSize({
+    required String text,
+    required double maxWidth,
+    required double maxHeight,
+  }) {
+    return _autoFit(
+      text: text,
+      maxWidth: maxWidth,
+      maxHeight: maxHeight,
+      noWrap: true,
+      styleFor: (size) =>
+          _textStyle(size, color: const Color(0xFFF5F5F5), monospace: true),
+    );
   }
 
   /// The exact [TextStyle] the rendered text uses. The AUTO-mode
