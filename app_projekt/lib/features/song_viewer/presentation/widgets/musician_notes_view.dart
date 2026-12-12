@@ -107,50 +107,65 @@ Future<void> _showNoteEditor({
 }) async {
   HapticFeedback.mediumImpact();
 
-  final controller = TextEditingController(text: initialNote);
-  try {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF1A1A1A),
-      builder: (sheetContext) => Padding(
-        // Lift the sheet above the keyboard.
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
-        ),
-        child: _NoteEditorSheet(
-          controller: controller,
-          onCancel: () => Navigator.of(sheetContext).pop(),
-          onSave: () async {
-            final note = controller.text.trim();
-            if (note.isEmpty && initialNote.trim().isEmpty) {
-              Navigator.of(sheetContext).pop();
-              return;
-            }
-            await ref
-                .read(saveMusicianNoteProvider.notifier)
-                .save(songId: songId, profileId: profileId, note: note);
-            if (sheetContext.mounted) Navigator.of(sheetContext).pop();
-          },
-        ),
+  // The controller lives in [_NoteEditorSheetState] (disposed with the
+  // sheet's state, i.e. after the exit animation) — disposing it here in a
+  // `finally` would race the animation and crash with "TextEditingController
+  // was used after being disposed".
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: const Color(0xFF1A1A1A),
+    builder: (sheetContext) => Padding(
+      // Lift the sheet above the keyboard.
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
       ),
-    );
-  } finally {
-    controller.dispose();
-  }
+      child: _NoteEditorSheet(
+        initialNote: initialNote,
+        onCancel: () => Navigator.of(sheetContext).pop(),
+        onSave: (note) async {
+          final trimmed = note.trim();
+          if (trimmed.isEmpty && initialNote.trim().isEmpty) {
+            Navigator.of(sheetContext).pop();
+            return;
+          }
+          await ref
+              .read(saveMusicianNoteProvider.notifier)
+              .save(songId: songId, profileId: profileId, note: trimmed);
+          if (sheetContext.mounted) Navigator.of(sheetContext).pop();
+        },
+      ),
+    ),
+  );
 }
 
 /// The sheet content: multi-line note field with Anuluj / Zapisz actions.
-class _NoteEditorSheet extends StatelessWidget {
-  final TextEditingController controller;
+/// Owns its [TextEditingController] so the controller is disposed exactly
+/// when the sheet leaves the tree, after the bottom-sheet exit animation.
+class _NoteEditorSheet extends StatefulWidget {
+  final String initialNote;
   final VoidCallback onCancel;
-  final VoidCallback onSave;
+  final ValueChanged<String> onSave;
 
   const _NoteEditorSheet({
-    required this.controller,
+    required this.initialNote,
     required this.onCancel,
     required this.onSave,
   });
+
+  @override
+  State<_NoteEditorSheet> createState() => _NoteEditorSheetState();
+}
+
+class _NoteEditorSheetState extends State<_NoteEditorSheet> {
+  late final TextEditingController controller =
+      TextEditingController(text: widget.initialNote);
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -192,7 +207,7 @@ class _NoteEditorSheet extends StatelessWidget {
               children: [
                 Expanded(
                   child: OutlinedButton(
-                    onPressed: onCancel,
+                    onPressed: widget.onCancel,
                     style: OutlinedButton.styleFrom(
                       foregroundColor: const Color(0xFFEDEDED),
                       side: const BorderSide(color: Color(0xFF4E4E4E)),
@@ -204,7 +219,7 @@ class _NoteEditorSheet extends StatelessWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: onSave,
+                    onPressed: () => widget.onSave(controller.text),
                     icon: const Icon(Icons.save_outlined, size: 18),
                     label: const Text('Zapisz'),
                     style: FilledButton.styleFrom(

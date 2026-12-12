@@ -4,11 +4,15 @@ import 'package:app_projekt/features/musician_profiles/data/repositories/musicia
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
 
 /// The note for a `(songId, profileId)` pair — an empty string when none.
+/// Watches `songDatabaseRevisionProvider`, so it re-fetches whenever the
+/// `musician_notes` table changes and views (e.g. `SoundEngineerView`)
+/// refresh immediately after a save without an app restart.
 final noteForProfileProvider =
     FutureProvider.family<String, (String songId, String profileId)>((
       ref,
       key,
     ) {
+      ref.watch(songDatabaseRevisionProvider);
       final repository = ref.watch(musicianNoteRepositoryProvider);
       return repository.getNoteForProfile(key.$1, key.$2);
     });
@@ -23,8 +27,10 @@ final notesForSongProvider =
     });
 
 /// Persists the note of a `(songId, profileId)` pair. After a successful
-/// save [notesForSongProvider] invalidates itself reactively, because the
-/// Drift table-update stream behind `songDatabaseRevisionProvider` emits.
+/// save the Drift table-update stream behind
+/// `songDatabaseRevisionProvider` emits, so both [noteForProfileProvider]
+/// and [notesForSongProvider] re-fetch reactively and the views refresh
+/// immediately.
 class SaveMusicianNoteNotifier extends Notifier<AsyncValue<void>> {
   @override
   AsyncValue<void> build() => const AsyncData(null);
