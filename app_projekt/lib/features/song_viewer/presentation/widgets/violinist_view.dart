@@ -112,6 +112,12 @@ class _ViolinistTitleCard extends ConsumerWidget {
   final List<ChordSetModel> chordSets;
   final MusicianProfileEntity? activeProfile;
 
+  /// Horizontal card padding (per side) reserved around the title block.
+  /// The AUTO fit of the title must keep that margin in BOTH its paths —
+  /// the finite constraint already comes through it, the unbounded-width
+  /// fallback reserves it explicitly.
+  static const double _cardHorizontalPadding = 24.0;
+
   const _ViolinistTitleCard({
     required this.song,
     required this.chordSets,
@@ -155,7 +161,7 @@ class _ViolinistTitleCard extends ConsumerWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24),
+      padding: const EdgeInsets.symmetric(horizontal: _cardHorizontalPadding),
       child: Column(
         children: [
           if (key != null)
@@ -175,6 +181,7 @@ class _ViolinistTitleCard extends ConsumerWidget {
             child: _AutoSizedTitle(
               text: words.join('\n'),
               longestWord: longestWord,
+              horizontalInset: _cardHorizontalPadding,
             ),
           ),
         ],
@@ -193,7 +200,15 @@ class _AutoSizedTitle extends ConsumerWidget {
   final String text;
   final String? longestWord;
 
-  const _AutoSizedTitle({required this.text, required this.longestWord});
+  /// Horizontal padding (per side) the parent card reserves around this
+  /// widget — see [_ViolinistTitleCard._cardHorizontalPadding].
+  final double horizontalInset;
+
+  const _AutoSizedTitle({
+    required this.text,
+    required this.longestWord,
+    required this.horizontalInset,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -205,10 +220,12 @@ class _AutoSizedTitle extends ConsumerWidget {
           error: (_, _) => SongFontSizeMode.medium,
         );
 
-    // Rebuilds directly on window resizes, like [LyricsText]. The fallback
-    // box is the SAFE area, never the raw screen size: in landscape the
-    // left/right padding is the Dynamic Island / notch and must not be
-    // counted as usable space.
+    // Rebuilds directly on window resizes, like [LyricsText]. The fit box
+    // is the smaller of the finite parent constraint and the SAFE area —
+    // in landscape the left/right media padding is the Dynamic Island /
+    // notch and must not be counted as usable space, and the unbounded
+    // fallback (like in [LyricsText]) is the safe area, never the raw
+    // screen size.
     final mediaQuery = MediaQuery.of(context);
     final mediaPadding = mediaQuery.padding;
     final safeWidth = mediaQuery.size.width -
@@ -219,24 +236,52 @@ class _AutoSizedTitle extends ConsumerWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        // The constraints already come from inside the surrounding
-        // SafeArea, so the Dynamic Island insets are excluded.
-        final viewportWidth = constraints.maxWidth.isFinite
-            ? constraints.maxWidth
-            : safeWidth;
-        final viewportHeight = constraints.maxHeight.isFinite
-            ? constraints.maxHeight
-            : safeHeight;
+        // Same invariant as [LyricsText]: the `min` never double-subtracts
+        // (a SafeArea-backed constraint is already the safe size); when
+        // the width is unbounded the card's own horizontal padding is
+        // reserved explicitly, because the finite constraint normally
+        // carries it.
+        final boundedWidth = constraints.maxWidth.isFinite;
+        final viewportWidth = math.min(
+          boundedWidth ? constraints.maxWidth : double.infinity,
+          safeWidth - (boundedWidth ? 0.0 : horizontalInset * 2),
+        );
+        final viewportHeight = math.min(
+          constraints.maxHeight.isFinite
+              ? constraints.maxHeight
+              : double.infinity,
+          safeHeight,
+        );
+
+        // The sub-pixel/CoreText slack keeps the fitted word off the card
+        // edges (iOS renders a hair wider than the TextPainter measures).
+        final boxWidth =
+            math.max(0.0, viewportWidth - LyricsText.autoFitSlackPx);
+        final boxHeight =
+            math.max(0.0, viewportHeight - LyricsText.autoFitSlackPx);
+
+        // The measurement style MUST be the very style the text is
+        // rendered with (bold, and letterSpacing pinned to 0 so the
+        // [DefaultTextStyle] merge at render time cannot alter it) — a
+        // different weight/font underestimates the widest word and the
+        // fitted title crosses the card margins.
+        TextStyle titleStyleFor(double size) => TextStyle(
+              fontSize: size,
+              height: 1.35,
+              letterSpacing: 0.0,
+              fontWeight: FontWeight.bold,
+              color: const Color(0xFFEDEDED),
+            );
 
         final fixedSize = mode.fixedSize;
         final fontSize = fixedSize ??
             (word.isEmpty
                 ? 14.0
                 : LyricsText.autoFitFontSize(
-                    maxWidth: viewportWidth,
-                    maxHeight: viewportHeight,
+                    maxWidth: boxWidth,
+                    maxHeight: boxHeight,
                     fits: (size) {
-                      final style = TextStyle(fontSize: size, height: 1.35);
+                      final style = titleStyleFor(size);
 
                       // Every word sits on its own line, so no wrapping can
                       // happen: the natural width of the longest word must
@@ -245,14 +290,14 @@ class _AutoSizedTitle extends ConsumerWidget {
                         text: TextSpan(text: word, style: style),
                         textDirection: TextDirection.ltr,
                       )..layout(maxWidth: double.infinity);
-                      if (natural.width > viewportWidth) return false;
+                      if (natural.width > boxWidth) return false;
 
                       // All stacked words must fit the card height.
                       final block = TextPainter(
                         text: TextSpan(text: text, style: style),
                         textDirection: TextDirection.ltr,
                       )..layout(maxWidth: double.infinity);
-                      return block.height <= viewportHeight;
+                      return block.height <= boxHeight;
                     },
                   ));
 
@@ -261,12 +306,7 @@ class _AutoSizedTitle extends ConsumerWidget {
             text,
             textAlign: TextAlign.center,
             softWrap: false,
-            style: TextStyle(
-              fontSize: fontSize,
-              height: 1.35,
-              color: const Color(0xFFEDEDED),
-              fontWeight: FontWeight.bold,
-            ),
+            style: titleStyleFor(fontSize),
           ),
         );
       },

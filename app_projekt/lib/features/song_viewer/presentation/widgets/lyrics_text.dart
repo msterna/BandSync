@@ -9,9 +9,16 @@ import 'package:app_projekt/features/song_viewer/presentation/providers/font_siz
 /// In AUTO mode the largest font that fits the available space is computed
 /// with a [TextPainter] binary search against the card window measured by
 /// the outer [LayoutBuilder] (above the scroll views), so the font fits the
-/// visible card instead of growing beyond it. When [horizontal] is set the
-/// block keeps [Text.softWrap] disabled (chords: exact whitespace) and
-/// scrolls horizontally only as a safety net.
+/// visible card instead of growing beyond it. The fit box is always the
+/// smaller of the finite parent constraint and the SAFE area (the media
+/// padding — Dynamic Island / notch insets — is excluded in every path),
+/// minus the widget's own horizontal [padding] and a 2 px sub-pixel slack
+/// ([autoFitSlackPx]) for the iOS CoreText rendering, so a fitted line
+/// never crosses the screen edge and the horizontal scroll view below
+/// stays at zero scroll extent. When [horizontal] is set the block keeps
+/// [Text.softWrap] disabled (chords: exact whitespace) and scrolls
+/// horizontally only as a safety net (manual font sizes, oversized
+/// content below the legibility floor).
 class LyricsText extends ConsumerWidget {
   final String text;
   final Color color;
@@ -35,6 +42,14 @@ class LyricsText extends ConsumerWidget {
 
   /// Upper bound of the AUTO binary search.
   static const double _maxAutoSize = 96.0;
+
+  /// Sub-pixel slack subtracted from the AUTO fit box in BOTH dimensions.
+  /// iOS CoreText renders a line a hair wider/taller than the
+  /// [TextPainter] measurement (advance rounding); the slack keeps a
+  /// fitted line inside the screen edges so that, in the horizontal
+  /// layout, the surrounding [SingleChildScrollView] has zero scroll
+  /// extent and the margins can never be dragged off screen.
+  static const double autoFitSlackPx = 2.0;
 
   /// Readable lower bounds for AUTO: very long pieces stay scrollable
   /// instead of shrinking below legibility (14 px continuous text,
@@ -69,26 +84,46 @@ class LyricsText extends ConsumerWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        // Card window: the actual size available above the scroll views
-        // (inside the surrounding SafeArea, so the Dynamic Island insets
-        // are already excluded). Falls back to the safe area only when the
-        // parent hands out an unbounded axis (e.g. a surrounding scroll
-        // view).
-        final viewportWidth = constraints.maxWidth.isFinite
-            ? constraints.maxWidth
-            : safeWidth;
-        final viewportHeight = constraints.maxHeight.isFinite
-            ? constraints.maxHeight
-            : safeHeight;
+        // Card window: the SMALLER of the finite parent constraint and the
+        // safe area, in every path. A constraint backed by a surrounding
+        // SafeArea is already exactly the safe size (the `min` never
+        // double-subtracts the insets); a constraint that is NOT backed by
+        // a SafeArea ancestor still spans the media padding (the Dynamic
+        // Island / notch in landscape) and must not be counted as usable
+        // space; when the parent hands out an unbounded axis (e.g. the
+        // width inside a horizontal scroll view) only the safe area is
+        // known.
+        final viewportWidth = math.min(
+          constraints.maxWidth.isFinite
+              ? constraints.maxWidth
+              : double.infinity,
+          safeWidth,
+        );
+        final viewportHeight = math.min(
+          constraints.maxHeight.isFinite
+              ? constraints.maxHeight
+              : double.infinity,
+          safeHeight,
+        );
 
         // The text box lives inside [padding]; AUTO must fit both
         // dimensions of that box, and non-horizontal layouts must also
-        // stay clear of the reserved bottom space.
-        final boxWidth =
-            math.max(0.0, viewportWidth - padding.horizontal);
+        // stay clear of the reserved bottom space. The [autoFitSlackPx]
+        // slack keeps the fitted text away from the card edges despite
+        // sub-pixel rounding and the slightly wider iOS CoreText
+        // rendering — with it, a fitted horizontal line is shorter than
+        // the card, so the scroll view below can never scroll the margins
+        // off screen.
+        final boxWidth = math.max(
+          0.0,
+          viewportWidth - padding.horizontal - autoFitSlackPx,
+        );
         final reservedHeight =
             padding.vertical + (horizontal ? 0.0 : bottomReserve);
-        final boxHeight = math.max(0.0, viewportHeight - reservedHeight);
+        final boxHeight = math.max(
+          0.0,
+          viewportHeight - reservedHeight - autoFitSlackPx,
+        );
 
         final fixedSize = mode.fixedSize;
         final fontSize = fixedSize ??
@@ -116,6 +151,12 @@ class LyricsText extends ConsumerWidget {
         );
 
         if (horizontal) {
+          // Safety net only: in AUTO mode the fitted line is at most
+          // `viewport - padding - autoFitSlackPx` wide, so this scroll
+          // view's content never exceeds the viewport and the margins
+          // cannot be scrolled off the screen edge. It scrolls when the
+          // text genuinely does not fit (manual font sizes, very long
+          // lines at the legibility floor).
           return SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Padding(
@@ -179,6 +220,14 @@ class LyricsText extends ConsumerWidget {
   /// a different font (e.g. the UI default instead of the monospace chord
   /// font) underestimates the widest line and lets chord lines overflow
   /// the card into the horizontal scroll.
+  ///
+  /// [TextStyle.letterSpacing] and [TextStyle.fontWeight] are pinned
+  /// explicitly on purpose: a [Text] with `inherit: true` (the default)
+  /// MERGES its style with the enclosing [DefaultTextStyle] at render
+  /// time, so any property left `null` here would silently pick up the
+  /// theme's value (Material 3's 0.25 px letterSpacing per glyph!) while
+  /// the [TextPainter] measurement — which sees only this style — would
+  /// disagree with the render and let fitted lines cross the margins.
   static TextStyle _textStyle(
     double fontSize, {
     required Color color,
@@ -187,6 +236,8 @@ class LyricsText extends ConsumerWidget {
     return TextStyle(
       fontSize: fontSize,
       height: 1.35,
+      letterSpacing: 0.0,
+      fontWeight: FontWeight.w400,
       color: color,
       fontFamily: monospace ? 'Menlo' : null,
       fontFamilyFallback: monospace
