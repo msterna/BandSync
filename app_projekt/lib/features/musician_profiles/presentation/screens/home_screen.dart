@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_profile_entity.dart';
+import 'package:app_projekt/features/musician_profiles/domain/entities/musician_role.dart';
 import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
 import 'package:app_projekt/features/songs/presentation/screens/songbook_screen.dart';
@@ -148,7 +149,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
       title: profileAsync.when(
         data: (profile) => Text(
-          profile == null ? 'Śpiewnik' : '${profile.name} • ${profile.role}',
+          profile == null
+              ? 'Śpiewnik'
+              : '${profile.name} • ${MusicianRole.displayName(profile.role)}',
         ),
         loading: () => const Text('Śpiewnik'),
         error: (error, stack) => const Text('Śpiewnik'),

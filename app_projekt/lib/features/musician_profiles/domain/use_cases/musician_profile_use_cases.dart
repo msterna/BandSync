@@ -40,4 +40,13 @@ class MusicianProfileUseCases {
   Future<void> clearActiveProfile() {
     return repository.clearActiveProfile();
   }
+
+  /// Re-links the per-profile local settings (view flags, transpositions)
+  /// of [sourceProfileId] to [targetProfileId] after a profile merge.
+  Future<void> relinkProfilePrefs(
+    String sourceProfileId,
+    String targetProfileId,
+  ) {
+    return repository.relinkProfilePrefs(sourceProfileId, targetProfileId);
+  }
 }

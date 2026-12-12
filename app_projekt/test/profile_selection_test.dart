@@ -104,7 +104,7 @@ void main() {
         for (final role in MusicianRole.all) {
           expect(find.text(role), findsNWidgets(1), reason: 'role: $role');
         }
-        await tester.tap(find.text('Wokalista').last);
+        await tester.tap(find.text('Wokal').last);
         await tester.pumpAndSettle();
 
         await tester.enterText(find.byType(TextField), 'Mik');
@@ -122,7 +122,7 @@ void main() {
         final profiles = await repository.getAllProfiles();
         expect(profiles, hasLength(1));
         expect(profiles.single.name, 'Mik');
-        expect(profiles.single.role, 'Wokalista');
+        expect(profiles.single.role, 'Wokal');
 
         final prefs = await SharedPreferences.getInstance();
         expect(
@@ -137,7 +137,7 @@ void main() {
     testWidgets('edits a profile name and saves it', (tester) async {
       final database = AppDatabase(NativeDatabase.memory());
       final repository = MusicianProfileRepositoryImpl(database: database);
-      await _createProfile(repository, 'Instrumentalista', 'Gitara 1');
+      await _createProfile(repository, 'Instrument', 'Gitara 1');
       await _pumpScreen(tester, database);
 
       expect(find.text('Gitara 1'), findsOneWidget);
@@ -162,7 +162,7 @@ void main() {
       // The change was persisted to the database (same profileId, new name).
       final saved = (await repository.getAllProfiles()).single;
       expect(saved.name, 'Gitara 2');
-      expect(saved.role, 'Instrumentalista');
+      expect(saved.role, 'Instrument');
 
       await database.close();
     });
@@ -172,8 +172,8 @@ void main() {
       (tester) async {
         final database = AppDatabase(NativeDatabase.memory());
         final repository = MusicianProfileRepositoryImpl(database: database);
-        final mike = await _createProfile(repository, 'Wokalista', 'Mike');
-        final jo = await _createProfile(repository, 'Perkusista', 'Jo');
+        final mike = await _createProfile(repository, 'Wokal', 'Mike');
+        final jo = await _createProfile(repository, 'Perkusja', 'Jo');
         await repository.setActiveProfile(mike.profileId);
         await _pumpScreen(tester, database);
 
@@ -229,7 +229,7 @@ void main() {
       (tester) async {
         final database = AppDatabase(NativeDatabase.memory());
         final repository = MusicianProfileRepositoryImpl(database: database);
-        final mike = await _createProfile(repository, 'Wokalista', 'Mike');
+        final mike = await _createProfile(repository, 'Wokal', 'Mike');
         await repository.setActiveProfile(mike.profileId);
         await _pumpScreen(tester, database);
 

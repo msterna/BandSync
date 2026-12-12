@@ -106,7 +106,7 @@ class _ProfileSelectionScreenState
             ? const Icon(Icons.check_circle, color: Colors.green)
             : const Icon(Icons.person_outline),
         title: Text(profile.name),
-        subtitle: Text(profile.role),
+        subtitle: Text(MusicianRole.displayName(profile.role)),
         onTap: () async {
           final viewModel = ref.read(
             profileSelectionViewModelProvider.notifier,
@@ -188,7 +188,8 @@ class _ProfileSelectionScreenState
       builder: (dialogContext) => AlertDialog(
         title: const Text('Usun profil?'),
         content: Text(
-          'Czy na pewno chcesz usunąć profil „${profile.name}" (${profile.role})?',
+          'Czy na pewno chcesz usunąć profil „${profile.name}" '
+          '(${MusicianRole.displayName(profile.role)})?',
         ),
         actions: [
           TextButton(

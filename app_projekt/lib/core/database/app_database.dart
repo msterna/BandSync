@@ -133,7 +133,9 @@ class MusicianProfiles extends Table {
   // UUID as primary key
   TextColumn get profileId => text()();
 
-  // Role type (Wokalista, Instrumentalista)
+  // Role type (Gitara, Instrument, Perkusja, Realizator, Skrzypce, Wokal;
+  // legacy names such as "Gitarzysta" remain valid and are normalized by
+  // MusicianRole.displayName)
   TextColumn get role => text()();
 
   // Profile name (e.g., "Gitara 1", "Pianino")

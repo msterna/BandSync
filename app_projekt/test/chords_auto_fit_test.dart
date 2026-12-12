@@ -226,7 +226,7 @@ void main() {
 
   group('viewSettingsForRole', () {
     test('guitarist has key, capo and bottom tabs — no transposition', () {
-      final settings = viewSettingsForRole('Gitarzysta');
+      final settings = viewSettingsForRole('Gitara');
       expect(settings, contains(ProfileViewSetting.key));
       expect(settings, contains(ProfileViewSetting.capo));
       expect(settings, contains(ProfileViewSetting.bottomTabs));
@@ -235,7 +235,7 @@ void main() {
     });
 
     test('instrumentalist keeps the transposition toggle (no capo)', () {
-      final settings = viewSettingsForRole('Instrumentalista');
+      final settings = viewSettingsForRole('Instrument');
       expect(settings, contains(ProfileViewSetting.key));
       expect(settings, contains(ProfileViewSetting.transposition));
       expect(settings, contains(ProfileViewSetting.bottomTabs));
@@ -249,10 +249,10 @@ void main() {
             ProfileViewSetting.bottomTabs,
           ]));
       expect(
-        viewSettingsForRole('Perkusista'),
+        viewSettingsForRole('Perkusja'),
         containsAll(const [ProfileViewSetting.bottomTabs]),
       );
-      expect(viewSettingsForRole('Wokalista'), isEmpty);
+      expect(viewSettingsForRole('Wokal'), isEmpty);
       expect(viewSettingsForRole('Realizator'), isEmpty);
     });
   });
@@ -261,7 +261,7 @@ void main() {
     testWidgets('GuitaristView: chords fit the screen, no transposition',
         (tester) async {
       final database = AppDatabase(NativeDatabase.memory());
-      final profile = _profile('Gitarzysta');
+      final profile = _profile('Gitara');
       await _pumpView(
         tester,
         database,
@@ -288,7 +288,7 @@ void main() {
         'InstrumentalistView: chords fit the screen, transposition visible',
         (tester) async {
       final database = AppDatabase(NativeDatabase.memory());
-      final profile = _profile('Instrumentalista');
+      final profile = _profile('Instrument');
       await _pumpView(
         tester,
         database,
@@ -323,7 +323,7 @@ void main() {
     testWidgets('GuitaristView: AUTO chords fit inside the 16 px margins',
         (tester) async {
       final database = AppDatabase(NativeDatabase.memory());
-      final profile = _profile('Gitarzysta');
+      final profile = _profile('Gitara');
       await _pumpPortraitView(
         tester,
         database,
@@ -366,7 +366,7 @@ void main() {
         'InstrumentalistView: AUTO chords fit inside the 16 px margins',
         (tester) async {
       final database = AppDatabase(NativeDatabase.memory());
-      final profile = _profile('Instrumentalista');
+      final profile = _profile('Instrument');
       await _pumpPortraitView(
         tester,
         database,
@@ -395,7 +395,7 @@ void main() {
         'GuitaristView: AUTO continuous lyrics fit inside the 20 px margins',
         (tester) async {
       final database = AppDatabase(NativeDatabase.memory());
-      final profile = _profile('Gitarzysta');
+      final profile = _profile('Gitara');
       await _pumpPortraitView(
         tester,
         database,

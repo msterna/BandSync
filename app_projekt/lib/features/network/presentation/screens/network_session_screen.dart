@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:app_projekt/features/musician_profiles/domain/entities/musician_role.dart';
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
 
 import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
@@ -110,9 +111,9 @@ class _NetworkSessionScreenState extends ConsumerState<NetworkSessionScreen> {
         title: const Text('Połączenie profili muzyka'),
         content: Text(
           "Na serwerze Master istnieje już profil "
-          "'${match.name} (${match.role})'. "
-          'Czy połączyć z istniejącym profilem (zachowasz jego notatki '
-          'i domyślne akordy)?',
+          "'${match.name} (${MusicianRole.displayName(match.role)})'. "
+          'Czy połączyć z istniejącym profilem (przejmiesz jego dane, '
+          'notatki i domyślne akordy), czy utworzyć nowy osobny profil?',
         ),
         actions: [
           TextButton(
@@ -441,7 +442,7 @@ class _MasterRunningCard extends ConsumerWidget {
                 title: Text(client.deviceName),
                 subtitle: Text(
                   client.authorized
-                      ? 'rola: ${client.role}'
+                      ? 'rola: ${MusicianRole.displayName(client.role)}'
                       : 'czeka na autoryzację hasłem',
                 ),
               ),

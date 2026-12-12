@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 import 'package:app_projekt/core/database/app_database.dart';
 import 'package:app_projekt/core/database/database_provider.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
+import 'package:app_projekt/features/musician_profiles/domain/entities/musician_role.dart';
 import 'package:app_projekt/features/musician_profiles/domain/use_cases/musician_profile_use_cases.dart';
 import 'package:app_projekt/features/network/data/client_connection_service.dart';
 import 'package:app_projekt/features/network/data/database_sync_service.dart';
@@ -59,11 +60,17 @@ enum ClientConnectionState {
 /// asks whether to merge into the existing profile or keep the new one.
 class PendingProfileMatch {
   const PendingProfileMatch({
+    required this.sourceProfileId,
     required this.matchedProfileId,
     required this.name,
     required this.role,
   });
 
+  /// Id of this device's local profile the master matched — kept out of the
+  /// sync uploads while the merge decision is pending.
+  final String sourceProfileId;
+
+  /// Id of the master's existing profile to merge into.
   final String matchedProfileId;
   final String name;
   final String role;
@@ -781,11 +788,17 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     _emit();
     try {
       final service = DatabaseSyncService(ref.read(appDatabaseProvider));
-      // Upload this device's full snapshot together with the request, so the
+      // Upload this device's snapshot together with the request, so the
       // master merges it and answers with the merged database. The request
       // id lets this device recognise its own reply among the broadcasts
-      // other clients' syncs produce.
+      // other clients' syncs produce. While a profile merge decision is
+      // pending, the matched local (temporary) profile is kept out of the
+      // upload so the master never receives it as a duplicate row.
       final localSnapshot = await service.buildSnapshot();
+      final pendingMatch = _pendingProfileMatch;
+      final uploadSnapshot = pendingMatch == null
+          ? localSnapshot
+          : localSnapshot.withoutProfile(pendingMatch.sourceProfileId);
       final requestId = const Uuid().v4();
       final completer = Completer<SyncSnapshot>();
       _pendingSyncResponse = completer;
@@ -794,7 +807,10 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       _service.send(
         NetworkMessage(
           type: NetworkMessageType.syncRequest,
-          payload: {'snapshot': localSnapshot.toJson(), 'requestId': requestId},
+          payload: {
+            'snapshot': uploadSnapshot.toJson(),
+            'requestId': requestId,
+          },
         ),
       );
       final result = await completer.future.timeout(
@@ -929,6 +945,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     if (host == null || port == null) return;
 
     final match = PendingProfileMatch(
+      sourceProfileId: activeProfile.profileId,
       matchedProfileId: matchedProfileId,
       name: name ?? activeProfile.name,
       role: role ?? activeProfile.role,
@@ -953,8 +970,6 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   /// and a fresh database sync pulls the matched profile's notes and default
   /// chord sets right away.
   Future<void> _mergeIntoMatchedProfile(PendingProfileMatch match) async {
-    final activeProfile = ref.read(activeMusicianProfileProvider).value;
-    if (activeProfile == null) return;
     final host = _host;
     final port = _port;
     if (host == null || port == null) return;
@@ -962,10 +977,19 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     try {
       await DatabaseSyncService(
         ref.read(appDatabaseProvider),
-      ).mergeProfileInto(activeProfile.profileId, match.matchedProfileId);
+      ).mergeProfileInto(match.sourceProfileId, match.matchedProfileId);
       await ref
           .read(musicianProfileUseCasesProvider)
           .setActiveProfile(match.matchedProfileId);
+      // Move the per-profile view/transposition settings the retired local
+      // profile carried over to the merged profile, so the user's view
+      // configuration survives the merge.
+      await ref
+          .read(musicianProfileUseCasesProvider)
+          .relinkProfilePrefs(
+            match.sourceProfileId,
+            match.matchedProfileId,
+          );
       await _saveProfileLink(host: host, port: port, profileId: match.matchedProfileId);
       _pendingProfileMatch = null;
       ref.read(musicianProfilesRevisionProvider.notifier).bump();
@@ -977,6 +1001,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       // with a fresh instance so the dialog can be shown again and the user
       // can try again (or keep the profile as new).
       _pendingProfileMatch = PendingProfileMatch(
+        sourceProfileId: match.sourceProfileId,
         matchedProfileId: match.matchedProfileId,
         name: match.name,
         role: match.role,
@@ -1329,9 +1354,10 @@ final networkBadgeProvider = Provider<NetworkBadgeData?>((ref) {
 // ---------------------------------------------------------------------------
 
 /// Looks up a musician profile in the master's database that matches the
-/// client's active profile by name and role (case-insensitive, trimmed) but
-/// carries a different [profileId]. Returns the matched `profileId`, or
-/// `null` when there is no match — the hint sent as `profile_match` then.
+/// client's active profile by name (case-insensitive, trimmed) and by role
+/// after normalizing legacy names ("Gitarzysta" == "Gitara"), but carries a
+/// different [profileId]. Returns the matched `profileId`, or `null` when
+/// there is no match — the hint sent as `profile_match` then.
 Future<String?> findMatchingMasterProfile(
   AppDatabase database, {
   required String profileId,
@@ -1339,12 +1365,13 @@ Future<String?> findMatchingMasterProfile(
   required String role,
 }) async {
   final normalizedName = name.trim().toLowerCase();
-  final normalizedRole = role.trim().toLowerCase();
+  final normalizedRole = MusicianRole.displayName(role);
+  if (normalizedRole.isEmpty) return null;
   final profiles = await database.select(database.musicianProfiles).get();
   for (final profile in profiles) {
     if (profile.profileId == profileId) continue;
     if (profile.name.trim().toLowerCase() != normalizedName) continue;
-    if (profile.role.trim().toLowerCase() != normalizedRole) continue;
+    if (MusicianRole.displayName(profile.role) != normalizedRole) continue;
     return profile.profileId;
   }
   return null;

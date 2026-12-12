@@ -15,20 +15,22 @@ import 'package:app_projekt/features/song_viewer/presentation/widgets/sound_engi
 import 'package:app_projekt/features/song_viewer/presentation/widgets/violinist_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/vocalist_slides_view.dart';
 
-/// Song viewer routed by the active musician profile role:
-/// - Wokalista: single-slide presentation with six touch zones;
-/// - Perkusista (perkusja / drummer): Metronome / Lyrics / Notes cards;
+/// Song viewer routed by the active musician profile role (legacy names
+/// such as "Wokalista" are accepted by the same predicates):
+/// - Wokal: single-slide presentation with six touch zones;
+/// - Perkusja (drummer): Metronome / Lyrics / Notes cards;
 /// - Skrzypce (violinist): Lyrics / Title / Notes cards — the title card
 ///   shows one word per line, scaled to the longest word, plus the key;
 /// - Realizator (sound engineer): a single screen with a large title and
 ///   the editable engineer notes for the song + profile;
-/// - Gitarzysta: the GuitaristView — Chords / Lyrics / Notes cards with the
+/// - Gitara: the GuitaristView — Chords / Lyrics / Notes cards with the
 ///   key and capo from the profile's default chord set, plus the optional
 ///   semitone transposition control (-12..+12);
-/// - Any other role or instrument (Instrumentalista, Gitara, Gitara basowa,
-///   Pianino, Klawisz, …): always the InstrumentalistView with Chords /
-///   Lyrics / Notes cards — no capo, the original key and the informational
-///   transposition control (-12..+12) — never a raw-text fallback.
+/// - Any other role or instrument (Instrument — legacy "Instrumentalista";
+///   free-form names like Pianino, Klawisz, …): always the
+///   InstrumentalistView with Chords / Lyrics / Notes cards — no capo, the
+///   original key and the informational transposition control (-12..+12) —
+///   never a raw-text fallback.
 ///
 /// The Vocalist role gets a fully minimal screen: no app bar at all — only a
 /// discreet semi-transparent font-size icon centered at the top of the
@@ -154,9 +156,10 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
                 ),
               );
             }
-            // Every other role/instrument (Instrumentalista, Gitara,
-            // Pianino, …) lands in the full instrumentalist layout — no
-            // raw-text fallback view.
+            // Every other role/instrument (Instrument — legacy
+            // "Instrumentalista"; free-form names like Pianino, Klawisz, …)
+            // lands in the full instrumentalist layout — no raw-text
+            // fallback view.
             return chordSetsAsync.when(
               data: (chordSets) => InstrumentalistView(
                 song: song,

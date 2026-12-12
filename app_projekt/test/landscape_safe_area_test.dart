@@ -179,7 +179,7 @@ void main() {
       testWidgets('$label: AUTO chords, header and tabs stay in the safe '
           'rect', (tester) async {
         final database = AppDatabase(NativeDatabase.memory());
-        await _pumpLandscape(tester, database, 'Gitarzysta', padding);
+        await _pumpLandscape(tester, database, 'Gitara', padding);
 
         // The AUTO-fitted chord line (the widest element of the layout)
         // stays fully inside the safe rectangle — under neither the

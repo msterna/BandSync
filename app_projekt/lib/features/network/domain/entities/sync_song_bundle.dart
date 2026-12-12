@@ -234,6 +234,17 @@ class SyncSnapshot {
     return null;
   }
 
+  /// Returns a copy of this snapshot without the profile [profileId] and all
+  /// of its notes — used to keep a local profile that is awaiting a merge
+  /// decision from being auto-inserted into the master's database as a
+  /// duplicate row.
+  SyncSnapshot withoutProfile(String profileId) => SyncSnapshot(
+        sentAt: sentAt,
+        songs: songs,
+        profiles: profiles.where((p) => p.profileId != profileId).toList(),
+        notes: notes.where((n) => n.profileId != profileId).toList(),
+      );
+
   static SyncSnapshot fromJson(Map<String, dynamic> json) {
     List<T> parseAll<T>(
       Object? raw,

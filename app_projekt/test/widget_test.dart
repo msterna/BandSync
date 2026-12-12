@@ -53,7 +53,7 @@ void main() {
         final database = AppDatabase(NativeDatabase.memory());
         final repository = MusicianProfileRepositoryImpl(database: database);
         final profile = await repository.createProfile(
-          MusicianProfileEntity.newProfile(role: 'Wokalista', name: 'Mik'),
+          MusicianProfileEntity.newProfile(role: 'Wokal', name: 'Mik'),
         );
         await repository.setActiveProfile(profile.profileId);
 
@@ -67,7 +67,7 @@ void main() {
 
         // The startup gate redirected to '/home': the songbook app bar
         // shows the active profile as "<name> • <role>".
-        expect(find.text('Mik • Wokalista'), findsOneWidget);
+        expect(find.text('Mik • Wokal'), findsOneWidget);
         expect(find.text('Wybierz profil muzyka'), findsNothing);
 
         await database.close();

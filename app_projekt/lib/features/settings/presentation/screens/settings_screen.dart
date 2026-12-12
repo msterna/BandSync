@@ -217,7 +217,8 @@ class SettingsScreen extends ConsumerWidget {
                 data: (profile) => Text(
                   profile == null
                       ? 'Brak aktywnego profilu — dotknij, aby wybrać lub dodać profil'
-                      : '${profile.name} • ${profile.role}\n'
+                      : '${profile.name} • '
+                          '${MusicianRole.displayName(profile.role)}\n'
                           'Przełączaj, dodawaj, edytuj i usuwaj profile',
                 ),
                 loading: () => const Text('Ładowanie…'),

@@ -62,7 +62,7 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 
 ## 4. Profile muzyków (wielokrotni muzycy na jednym instrumencie)
 - Przy pierwszym uruchomieniu (oraz w ustawieniach) użytkownik tworzy/wybiera **Profil Muzyka** (`MusicianProfile`):
-  - **Kategoria roli:** `Wokalista`, `Gitarzysta`, `Instrumentalista` (Gitara, Gitara basowa, Pianino, Klawisz, …), `Perkusista`, `Skrzypce`, `Realizator` — lista ról do wyboru pochodzi z katalogu `MusicianRole`; każdy inny zapisany profil otrzymuje pełny układ instrumentalisty.
+  - **Kategoria roli:** `Gitara`, `Instrument`, `Perkusja`, `Realizator`, `Skrzypce`, `Wokal` (układ alfabetyczny) — lista ról do wyboru pochodzi z katalogu `MusicianRole.all`; każdy inny (dowolny) zapisany profil otrzymuje pełny układ instrumentalisty. **Kompatybilność wsteczna:** starsze bazy i payloady sieciowe mogą zawierać poprzednie nazwy („Gitarzysta”, „Instrumentalista”, „Perkusista”, „Wokalista”) — wszystkie predykaty rozpoznawania ról akceptują obie formy, a helper `MusicianRole.displayName` normalizuje nazwę do bieżącego słownika (bez migracji bazy).
   - **Nazwa profilu (dowolna):** wielu muzyków na tym samym instrumencie, np. *„Gitara 1”*, *„Pianino”*, *„Wokal 1”*.
   - Każdy profil ma własne `profileId` — do notatek (`musician_notes`), przełączników widoku i domyślnych zestawów akordów (`chord_sets.defaultProfileIds`).
 
@@ -81,19 +81,20 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 
 | Rola | Przełączniki widoku |
 | --- | --- |
-| `Gitarzysta` | `Tonacja`, `Capo`, dolny pasek zakładek |
-| `Instrumentalista` (i inne role instrumentalne) | `Tonacja`, `Transpozycja`, dolny pasek zakładek |
+| `Gitara` | `Tonacja`, `Capo`, dolny pasek zakładek |
+| `Instrument` (i inne role instrumentalne) | `Tonacja`, `Transpozycja`, dolny pasek zakładek |
+| `Perkusja` | dolny pasek zakładek |
+| `Realizator` | brak |
 | `Skrzypce` | `Tonacja`, dolny pasek zakładek |
-| `Perkusista` | dolny pasek zakładek |
-| `Wokalista`, `Realizator` | brak |
+| `Wokal` | brak |
 
 `Transpozycja` steruje widocznością scenicznej **kontrolki transpozycji (−12..+12)** w karcie Akordy układu `InstrumentalistView` (domyślnie włączona); w układzie `GuitaristView` kontrolka **nigdy się nie pojawia** — widok gitarzysty pokazuje wyłącznie `Tonację` oraz `Capo`. Wartość jest **informacyjna** — mówi muzykowi, jaką wartość Transpose ustawić w swoim instrumencie; szczegóły w sekcji B poniżej.
 
 **Bezpieczne marginesy (SafeArea) — orientacja pozioma / Dynamic Island:** w trybie poziomym (Landscape Left/Right) na iPhone z Dynamic Island / wycięciem ekranu wcięcie boczne jest **asymetryczne** (~59 px po stronie wyspy, ~20 px po przeciwnej, plus dolny pasek home-indikatora). Cała zawartość widoków scenicznych — tekst, akordy, nagłówki `Tonacja` / `Capo` / `Transpozycja`, przyciski kontrolki transpozycji oraz **dolny pasek zakładek `PageTabBar`** — jest obejmowana przez `SafeArea` (margines lewy i prawy oraz dolny), tak aby w Landscape Left i Landscape Right nic nie wchodziło pod wyspę niezależnie od jej strony (układ ról niepianistycznych: `Scaffold` → `SafeArea` → karty). Obliczanie rozmiaru czcionki **AUTO** (`LyricsText` oraz karta tytułu układu `ViolinistView`) odbywa się **wewnątrz** `SafeArea` — mierzy dostępną szerokość i wysokość **po odjęciu** wcięć lewego/prawego; w razie osi nieskończonej fallbackiem jest **obszar bezpieczny** ekranu, nigdy pełny `MediaQuery.size` sprzed `SafeArea`.
 
-**Reguła dopasowania AUTO (każda ścieżka obliczeń):** maksymalna szerokość wiersza = `min(szerokość skończonego constraintu, szerokość obszaru bezpiecznego)` **po odjęciu** (a) poziomych wcięć systemowych z `MediaQuery.padding` (Dynamic Island / wycięcie — w pionie iPhone'a 0 px, w poziomie ~59+20 px), (b) wszystkich poziomych marginesów widgetów/kart (`LyricsText.padding`: 16 px akordy, 20 px tekst ciągły, 24 px wokalista; 24 px padding karta tytułu Skrzypiec) oraz (c) **2 px zapasu** na zaokrąglenia subpikselowe i rendering CoreText na iOS. Dzięki temu dopasowany tekst z **oboma** marginesami mieści się w 100% na ekranie (np. iPhone 393 px w pionie: akordy w przedziale `[16, 377]` px), a poziomy `SingleChildScrollView` ma przy dopasowanym tekście **zerowy zakres przewijania** — marginesy nie da się przesuwać poza krawędź ekranu (przewija tylko treści naprawdę niedopasowane: tryby ręczne, bardzo długie linie). Pomiar `TextPainter` musi używać **identycznego stylu co render** (wymuszony `letterSpacing: 0.0` i waga czcionki) — bez tego `Text` (domyślnie `inherit: true`) scala styl z `DefaultTextStyle` dopiero w czasie renderowania i np. 0,25 px letterSpacing na glyph z motywu Material 3 poszerza dopasowany wiersz o szerokość marginesów (błąd wychwycony testem `chords_auto_fit_test.dart` — wąski ekran 393×852 w pionie). Wyjątek: **Wokalista** — proporcjonalna siatka 5 stref dotyku pokrywa cały ekran (pełna powierzchnia, bez `SafeArea`), a treść slajdu, licznik slajdów i ikonka czcionki mają własne `SafeArea`.
+**Reguła dopasowania AUTO (każda ścieżka obliczeń):** maksymalna szerokość wiersza = `min(szerokość skończonego constraintu, szerokość obszaru bezpiecznego)` **po odjęciu** (a) poziomych wcięć systemowych z `MediaQuery.padding` (Dynamic Island / wycięcie — w pionie iPhone'a 0 px, w poziomie ~59+20 px), (b) wszystkich poziomych marginesów widgetów/kart (`LyricsText.padding`: 16 px akordy, 20 px tekst ciągły, 24 px wokal; 24 px padding karta tytułu Skrzypiec) oraz (c) **2 px zapasu** na zaokrąglenia subpikselowe i rendering CoreText na iOS. Dzięki temu dopasowany tekst z **oboma** marginesami mieści się w 100% na ekranie (np. iPhone 393 px w pionie: akordy w przedziale `[16, 377]` px), a poziomy `SingleChildScrollView` ma przy dopasowanym tekście **zerowy zakres przewijania** — marginesy nie da się przesuwać poza krawędź ekranu (przewija tylko treści naprawdę niedopasowane: tryby ręczne, bardzo długie linie). Pomiar `TextPainter` musi używać **identycznego stylu co render** (wymuszony `letterSpacing: 0.0` i waga czcionki) — bez tego `Text` (domyślnie `inherit: true`) scala styl z `DefaultTextStyle` dopiero w czasie renderowania i np. 0,25 px letterSpacing na glyph z motywu Material 3 poszerza dopasowany wiersz o szerokość marginesów (błąd wychwycony testem `chords_auto_fit_test.dart` — wąski ekran 393×852 w pionie). Wyjątek: **Wokal** — proporcjonalna siatka 5 stref dotyku pokrywa cały ekran (pełna powierzchnia, bez `SafeArea`), a treść slajdu, licznik slajdów i ikonka czcionki mają własne `SafeArea`.
 
-### A. Wokalista — tryb slajdowy bez `AppBar`
+### A. Wokal — tryb slajdowy bez `AppBar`
 - Otwiera **widok slajdowy tekstu** (po slajdzie, bez akordów, separator `---`), z pełną nakładką **proporcjonalnej siatki 5 stref dotyku** `1/4 | 1/2 | 1/4` (pas górny i dolny po ćwierci ekranu, pas środkowy — połowa; siatka skaluje się z rozmiarem okna):
   1. **Pas górny (1/4), lewa połowa:** **powrót do Śpiewnika** (bezpieczne wyjście także gdy Master wymusił otwarcie utworu — fallback do `/home`).
   2. **Pas górny (1/4), prawa połowa:** skok na **1. slajd** bieżącej piosenki.
@@ -105,7 +106,7 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 - Tryb `AUTO` skaluje tekst **w 2D w czasie rzeczywistym** (dopasowanie do szerokości i wysokości z rezerwą na dolny pas 1/4 i licznik slajdów).
 - Licznik `Slajd X / Y` w prawym dolnym rogu; haptyka przy zmianach slajdów.
 
-### B. Gitarzysta (`GuitaristView`) / Instrumentalista (`InstrumentalistView`) — 3 przesuwane karty
+### B. Gitara (`GuitaristView`) / Instrument (`InstrumentalistView`) — 3 przesuwane karty
 - Wspólny dla obu ról układ: `PageView` (`DraggablePageView` — obsługa palca, myszy, trackpada i stylusa) z **startem na karcie środkowej** (`initialPage: 1`):
   **`Tekst ← Akordy → Notatki`**
   1. **Karta 1 – Tekst ciągły:** cały tekst utworu łącznie (slajdy łączone po usunięciu `---`).
@@ -115,10 +116,10 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 - Dolny pasek zakładek (`PageTabBar Tekst | Akordy | Notatki`) — przełącznik widoczności per profil; po jego ukryciu karty przełączane są wyłącznie przeciąganiem.
 - Klikalne etykiety dolnego paska przerzucają bezpośrednio na daną kartę.
 
-**Gitarzysta (`GuitaristView`):**
+**Gitara (`GuitaristView`):**
 - Na górze karty Akordy: **oryginalna `Tonacja` z domyślnego zestawu profilu** oraz **`Capo` per profil** — każdą z linii osobno włącza/wyłącza przełącznik widoczności profilu. To całość nagłówka karty — **kontrolka transpozycji nie występuje w tym układzie** (przełącznik `Transpozycja` dotyczy wyłącznie `InstrumentalistView`).
 
-**Instrumentalista (`InstrumentalistView` — także inne role instrumentalne):**
+**Instrument (`InstrumentalistView` — także inne role instrumentalne):**
 - **Bez Capo** — na górze karty Akordy pokazywana jest **oryginalna `Tonacja`** oraz **wyraźna kontrolka transpozycji −12..+12 półtonów**: przyciski **`−1` / `+1`** i odczyt wartości w formacie np. `+2` / `0` / `-3`; **kliknięcie odczytu resetuje wartość do 0**. Kontrolka podlega temu samemu profilowemu przełącznikowi `Transpozycja` (domyślnie włączony) oraz **globalnej blokadzie scenicznej** (StageLock).
 - Akordy sekcji utworu wyświetlają się **bez zmian — w oryginalnym zapisie z bazy**.
 
@@ -127,7 +128,7 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 - Wartość (int z zakresu **−12..+12**, domyślnie `0`) jest zapisywana **trwale per `songId` + `profileId`** w `SharedPreferences` (klucz `transposition_<songId>_<profileId>`) — tym samym kanale persystencji co flagi widoku per profil (klucze `profile_<nazwa>_<profileId>`, m.in. „Pokaż kapodaster (Capo)”); przetrwa restart aplikacji i jest niezależna dla każdego utworu oraz profilu.
 - Przy aktywnej **globalnej blokadzie edycji scenicznej** kontrolka jest nieaktywna — dotknięcie pokazuje komunikat „Edycja zablokowana w Ustawieniach”.
 
-### C. Perkusista — 3 przesuwane karty z metronomem
+### C. Perkusja — 3 przesuwane karty z metronomem
 - Ten sam układ 3 kart ze **startem na karcie środkowej**: **`Tekst ← Metronom → Notatki`**.
 - **Karta Metronom (środkowa):** duży odczyt **BPM** i **metrum** (`songs.bpm`, `songs.timeSignature`), **lampka mrugająca w tempie BPM**, przełącznik włącz/wyłącz metronom (`metronomeProvider`).
 - Karty Tekst i Notatki — jak u instrumentalisty; LongPress otwiera edytor (z blokadą).

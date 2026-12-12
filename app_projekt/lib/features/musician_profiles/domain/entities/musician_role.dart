@@ -1,22 +1,57 @@
 /// The fixed set of musician roles offered when creating or editing a profile.
 ///
-/// The role itself is stored as a free-form string on [profileId]-keyed
+/// The role itself is stored as a free-form string on `profileId`-keyed
 /// profiles (and synced as-is between master and client), so matching is done
-/// with tolerant `contains` checks on the normalized (trim + lowercase) value.
+/// with tolerant checks on the normalized (trim + lowercase) value. New
+/// profiles use the canonical names from [all] (alphabetical order); older
+/// databases and network payloads may still carry the legacy names
+/// ("Gitarzysta", "Instrumentalista", "Perkusista", "Wokalista") — every
+/// predicate below accepts both forms, and [displayName] normalizes them for
+/// display and matching.
 abstract final class MusicianRole {
-  /// Every role selectable in the profile form (display order).
+  /// Every role selectable in the profile form (alphabetical order).
   static const List<String> all = [
-    'Wokalista',
-    'Gitarzysta',
-    'Instrumentalista',
-    'Perkusista',
-    'Skrzypce',
+    'Gitara',
+    'Instrument',
+    'Perkusja',
     'Realizator',
+    'Skrzypce',
+    'Wokal',
   ];
 
   static String normalize(String? role) => role?.trim().toLowerCase() ?? '';
 
-  static bool isVocalist(String? role) => normalize(role) == 'wokalista';
+  /// Canonical display name of a role: legacy names stored in older
+  /// databases or arriving over the network are mapped to the current
+  /// vocabulary ("Gitarzysta" -> "Gitara", "Instrumentalista" ->
+  /// "Instrument", "Perkusista" -> "Perkusja", "Wokalista" -> "Wokal").
+  /// Unknown free-form names are returned trimmed as-is.
+  static String displayName(String? role) {
+    switch (normalize(role)) {
+      case 'gitara':
+      case 'gitarzysta':
+        return 'Gitara';
+      case 'instrument':
+      case 'instrumentalista':
+        return 'Instrument';
+      case 'perkusja':
+      case 'perkusista':
+        return 'Perkusja';
+      case 'realizator':
+        return 'Realizator';
+      case 'skrzypce':
+        return 'Skrzypce';
+      case 'wokal':
+      case 'wokalista':
+        return 'Wokal';
+    }
+    return role?.trim() ?? '';
+  }
+
+  static bool isVocalist(String? role) {
+    final normalized = normalize(role);
+    return normalized == 'wokal' || normalized == 'wokalista';
+  }
 
   static bool isGuitarist(String? role) => normalize(role).contains('gitar');
 
@@ -43,7 +78,7 @@ enum ProfileViewSetting {
   capo,
 
   /// Show the semitone transposition control (-12..+12) in the chords
-  /// view (Instrumentalista only — the guitarist has no transposition).
+  /// view (Instrument only — the guitarist has no transposition).
   transposition,
 
   /// Show the bottom tab bar ("Tekst | Akordy/Metronom | Notatki") in the
@@ -53,12 +88,12 @@ enum ProfileViewSetting {
 
 /// The song-view toggles that apply to the given profile role:
 ///
-/// - Gitarzysta: Tonacja, Capo, Dolny pasek zakładek
-/// - Instrumentalista (and every other instrument role): Tonacja,
+/// - Gitara: Tonacja, Capo, Dolny pasek zakładek
+/// - Instrument (and every other instrument role): Tonacja,
 ///   Transpozycja, Dolny pasek zakładek
 /// - Skrzypce: Tonacja, Dolny pasek zakładek
-/// - Perkusista: Dolny pasek zakładek
-/// - Wokalista / Realizator: none
+/// - Perkusja: Dolny pasek zakładek
+/// - Wokal / Realizator: none
 Set<ProfileViewSetting> viewSettingsForRole(String? role) {
   if (MusicianRole.isVocalist(role) || MusicianRole.isSoundEngineer(role)) {
     return const <ProfileViewSetting>{};
@@ -79,7 +114,7 @@ Set<ProfileViewSetting> viewSettingsForRole(String? role) {
       ProfileViewSetting.bottomTabs,
     };
   }
-  // Instrumentalista is the default for every other instrument role.
+  // Instrument is the default for every other instrument role.
   return const <ProfileViewSetting>{
     ProfileViewSetting.key,
     ProfileViewSetting.transposition,

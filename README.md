@@ -10,12 +10,14 @@ Pełna specyfikacja funkcjonalna: [SPECYFIKACJA.md](SPECYFIKACJA.md).
 
 | Rola | Dedykowany układ |
 |---|---|
-| **Wokalista** | Tryb slajdowy **bez `AppBar`** — po slajdzie (separator `---`), skalowanie tekstu **2D `AUTO`** w czasie rzeczywistym, proporcjonalna siatka **5 stref dotyku** `1/4 \| 1/2 \| 1/4` (góra: powrót do Śpiewnika / skok na 1. slajd, środek: poprzedni/następny slajd + LongPress → edytor, dół: **Czarny Ekran**), licznik `Slajd X / Y`. |
-| **Gitarzysta** (`GuitaristView`) | 3 przesuwane karty **`Tekst ← Akordy → Notatki`** ze startem na karcie środkowej; karta Akordy pokazuje **oryginalną `Tonację`** oraz **`Capo`** z domyślnego zestawu akordów profilu — **bez transpozycji wcale**. |
-| **Instrumentalista** (`InstrumentalistView` — także inne role instrumentalne: Gitara, Gitara basowa, Pianino, Klawisz…) | Te same 3 karty, ale **bez Capo**: oryginalna `Tonacja` + **kontrolka transpozycji −12..+12 półtonów** (`−1` / `+1`, klik w odczyt resetuje do 0) — wartość **informacyjna** dla ustawienia Transpose w instrumencie (akordy i tonacja zawsze w oryginalnym zapisie), trwale zapisana per `songId` + `profileId`, nieaktywna przy globalnej blokadzie scenicznej. |
-| **Perkusista** | 3 karty **`Tekst ← Metronom → Notatki`**: duży odczyt **BPM** i **metrum**, lampka pulsująca w tempie (akcent na 1. bicie), sceniczny START/STOP, szybkie przyciski tempa (±1/±5) i opcja **auto-startu** metronomu per utwór. |
-| **Skrzypce** (`ViolinistView`) | 3 karty **`Tekst ← Tytuł → Notatki`** — zoptymalizowane pod słaby wzrok: karta Tytuł bez akordów, na górze duża **`Tonacja`**, niżej tytuł utworu **każde słowo w osobnej linii**, skalowany 2D `AUTO` tak, że najdłuższe słowo wypełnia szerokość karty. |
+| **Gitara** (`GuitaristView`) | 3 przesuwane karty **`Tekst ← Akordy → Notatki`** ze startem na karcie środkowej; karta Akordy pokazuje **oryginalną `Tonację`** oraz **`Capo`** z domyślnego zestawu akordów profilu — **bez transpozycji wcale**. |
+| **Instrument** (`InstrumentalistView` — także inne role instrumentalne: Gitara basowa, Pianino, Klawisz…) | Te same 3 karty, ale **bez Capo**: oryginalna `Tonacja` + **kontrolka transpozycji −12..+12 półtonów** (`−1` / `+1`, klik w odczyt resetuje do 0) — wartość **informacyjna** dla ustawienia Transpose w instrumencie (akordy i tonacja zawsze w oryginalnym zapisie), trwale zapisana per `songId` + `profileId`, nieaktywna przy globalnej blokadzie scenicznej. |
+| **Perkusja** | 3 karty **`Tekst ← Metronom → Notatki`**: duży odczyt **BPM** i **metrum**, lampka pulsująca w tempie (akcent na 1. bicie), sceniczny START/STOP, szybkie przyciski tempa (±1/±5) i opcja **auto-startu** metronomu per utwór. |
 | **Realizator** (`SoundEngineerView`) | Pojedynczy ekran **bez** dolnego paska zakładek: duży tytuł utworu + sekcja **notatek realizatora** per utwór i profil, edycja przez `LongPress` lub dyskretną ikonkę edycji. |
+| **Skrzypce** (`ViolinistView`) | 3 karty **`Tekst ← Tytuł → Notatki`** — zoptymalizowane pod słaby wzrok: karta Tytuł bez akordów, na górze duża **`Tonacja`**, niżej tytuł utworu **każde słowo w osobnej linii**, skalowany 2D `AUTO` tak, że najdłuższe słowo wypełnia szerokość karty. |
+| **Wokal** | Tryb slajdowy **bez `AppBar`** — po slajdzie (separator `---`), skalowanie tekstu **2D `AUTO`** w czasie rzeczywistym, proporcjonalna siatka **5 stref dotyku** `1/4 \| 1/2 \| 1/4` (góra: powrót do Śpiewnika / skok na 1. slajd, środek: poprzedni/następny slajd + LongPress → edytor, dół: **Czarny Ekran**), licznik `Slajd X / Y`. |
+
+> **Kompatybilność wsteczna:** starsze bazy danych i payloady sieciowe mogą wciąż zawierać poprzednie nazwy ról („Gitarzysta”, „Instrumentalista”, „Perkusista”, „Wokalista”) — aplikacja normalizuje je automatycznie (helper `MusicianRole.displayName`), a wszystkie predykaty rozpoznawania ról akceptują obie formy, więc migracja nie jest potrzebna.
 
 ### Per-profilowe przełączniki widoku i tryb poziomy
 
@@ -23,14 +25,15 @@ Pełna specyfikacja funkcjonalna: [SPECYFIKACJA.md](SPECYFIKACJA.md).
 
   | Rola | Przełączniki |
   |---|---|
-  | `Gitarzysta` | `Tonacja`, `Capo`, dolny pasek zakładek |
-  | `Instrumentalista` (i inne role instrumentalne) | `Tonacja`, `Transpozycja`, dolny pasek zakładek |
+  | `Gitara` | `Tonacja`, `Capo`, dolny pasek zakładek |
+  | `Instrument` (i inne role instrumentalne) | `Tonacja`, `Transpozycja`, dolny pasek zakładek |
+  | `Perkusja` | dolny pasek zakładek |
+  | `Realizator` | brak |
   | `Skrzypce` | `Tonacja`, dolny pasek zakładek |
-  | `Perkusista` | dolny pasek zakładek |
-  | `Wokalista`, `Realizator` | brak |
+  | `Wokal` | brak |
 
 - **Dolny pasek zakładek** (`PageTabBar`) przełącza karty kliknięciem etykiety (po jego ukryciu — wyłącznie przeciąganie); działa też na myszy/trackpadzie/stylusie.
-- **Tryb poziomy (Landscape) / Dynamic Island:** w poziomie wcięcie boczne jest asymetryczne (~59 px po stronie Dynamic Island, ~20 px po przeciwnej) — cała zawartość widoków scenicznych (tekst, akordy, nagłówki `Tonacja`/`Capo`/`Transpozycja`, przyciski i dolny pasek zakładek) jest obejmowana przez `SafeArea` (margines lewy i prawy oraz dolny), niezależnie od strony wyspy; dopasowanie czcionki **`AUTO`** (2D binary search `TextPainter`) mierzy przestrzeń **wewnątrz** `SafeArea`, nigdy pełny `MediaQuery.size` sprzed niej. Wyjątek: Wokalista — siatka stref dotyku pokrywa cały ekran, a treść slajdu, licznik i ikonka czcionki mają własne `SafeArea`.
+- **Tryb poziomy (Landscape) / Dynamic Island:** w poziomie wcięcie boczne jest asymetryczne (~59 px po stronie Dynamic Island, ~20 px po przeciwnej) — cała zawartość widoków scenicznych (tekst, akordy, nagłówki `Tonacja`/`Capo`/`Transpozycja`, przyciski i dolny pasek zakładek) jest obejmowana przez `SafeArea` (margines lewy i prawy oraz dolny), niezależnie od strony wyspy; dopasowanie czcionki **`AUTO`** (2D binary search `TextPainter`) mierzy przestrzeń **wewnątrz** `SafeArea`, nigdy pełny `MediaQuery.size` sprzed niej. Wyjątek: Wokal — siatka stref dotyku pokrywa cały ekran, a treść slajdu, licznik i ikonka czcionki mają własne `SafeArea`.
 - **Śpiewnik:** zwijany `AppBar`, wyszukiwarka 2-stopniowa (tytuły/alternatywy/tagi → treść) z podglądem trafionej linijki tekstu, szachownica liter i boczny pasek szybkiego przewijania ze skokiem `#` do tagów.
 - **Wiele zestawów akordów na utwór** z przypisaniem domyślnego zestawu do profili; 100% zachowanie białych znaków w czcionce `monospace`; transpozycja ma charakter wyłącznie informacyjny (nigdy nie przelicza akordów ani tonacji).
 - **Sieć Wi-Fi (Master/Klient):** serwer na `shelf_web_socket` z rozgłoszeniem mDNS (`bonsoir`), klient z historią zapisanych serwerów, śledzenie na żywo (utwór i slajd) oraz dwukierunkowa synchronizacja lokalnej bazy SQLite z ekranem diff dla konfliktów i inteligentnym łączeniem profili.

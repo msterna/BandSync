@@ -18,6 +18,17 @@ abstract class MusicianProfileRepository {
   Future<MusicianProfileEntity?> getActiveProfile();
   Future<void> setActiveProfile(String profileId);
   Future<void> clearActiveProfile();
+
+  /// Re-links the local per-profile settings of [sourceProfileId] (view
+  /// flags `profile_<prefName>_<id>` and per-song transpositions
+  /// `transposition_<songId>_<id>`) to [targetProfileId], used when the
+  /// source profile is merged into an existing one. Values already stored
+  /// under the target profile keep priority, so the merged profile's
+  /// existing settings are never overwritten.
+  Future<void> relinkProfilePrefs(
+    String sourceProfileId,
+    String targetProfileId,
+  );
 }
 
 class MusicianProfileRepositoryImpl implements MusicianProfileRepository {
@@ -129,5 +140,36 @@ class MusicianProfileRepositoryImpl implements MusicianProfileRepository {
   Future<void> clearActiveProfile() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_activeProfileKey);
+  }
+
+  @override
+  Future<void> relinkProfilePrefs(
+    String sourceProfileId,
+    String targetProfileId,
+  ) async {
+    if (sourceProfileId == targetProfileId) return;
+    final prefs = await SharedPreferences.getInstance();
+    final storedKeys = prefs.getKeys();
+    final sourceSuffix = '_$sourceProfileId';
+    final targetSuffix = '_$targetProfileId';
+    for (final key in storedKeys) {
+      // Only per-profile keys carry the profile id as the last `_<id>`
+      // segment: the view flags (`profile_...`) and the per-song
+      // transpositions (`transposition_...`).
+      if (!key.endsWith(sourceSuffix)) continue;
+      if (!key.startsWith('profile_') && !key.startsWith('transposition_')) {
+        continue;
+      }
+      final targetKey =
+          '${key.substring(0, key.length - sourceSuffix.length)}$targetSuffix';
+      // The target profile's own setting wins when both sides have one.
+      if (storedKeys.contains(targetKey)) continue;
+      final value = prefs.get(key);
+      if (value is bool) {
+        await prefs.setBool(targetKey, value);
+      } else if (value is int) {
+        await prefs.setInt(targetKey, value);
+      }
+    }
   }
 }

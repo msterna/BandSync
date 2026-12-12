@@ -3,12 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
+import 'package:app_projekt/features/musician_profiles/domain/entities/musician_role.dart';
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
 import 'package:app_projekt/features/song_editor/domain/use_cases/save_song_use_case.dart';
 import 'package:app_projekt/features/song_editor/presentation/providers/song_editor_provider.dart';
-
-/// Roles whose active profile may not edit chord sets without unlocking.
-const _chordsEditBlockedRoles = {'Wokalista', 'Perkusista'};
 
 /// Full song editor: basic data (title, alternative titles, tags, tempo and
 /// time signature), a dynamic list of chord sets and the lyrics. Saved in a
@@ -565,9 +563,11 @@ class _ChordSetsSectionState extends ConsumerState<_ChordSetsSection> {
     final state = widget.state;
     final songId = widget.songId;
     final role = ref.watch(activeMusicianProfileProvider).value?.role;
+    // Vocal and drum profiles have no chords to play; the section stays
+    // locked unless the user unlocks it explicitly.
     final blockedByRole =
         role != null &&
-        _chordsEditBlockedRoles.contains(role) &&
+        (MusicianRole.isVocalist(role) || MusicianRole.isDrummer(role)) &&
         !_unlocked;
 
     return _SectionCard(
@@ -587,7 +587,8 @@ class _ChordSetsSectionState extends ConsumerState<_ChordSetsSection> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'Edycja akordów jest zablokowana dla profilu $role.',
+                    'Edycja akordów jest zablokowana dla profilu '
+                    '${MusicianRole.displayName(role)}.',
                     style: const TextStyle(
                       color: Color(0xFFEDEDED),
                       fontSize: 14,
@@ -728,7 +729,10 @@ class _ChordSetCardState extends ConsumerState<_ChordSetCard> {
               children: [
                 for (final profile in profiles)
                   FilterChip(
-                    label: Text('${profile.name} (${profile.role})'),
+                    label: Text(
+                      '${profile.name} '
+                      '(${MusicianRole.displayName(profile.role)})',
+                    ),
                     selected: draft.defaultProfileIds.contains(profile.profileId),
                     onSelected: locked
                         ? null
