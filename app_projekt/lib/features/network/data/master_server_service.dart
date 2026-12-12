@@ -143,7 +143,7 @@ class MasterServerService {
     String sessionName = 'BandSync Master',
   }) async {
     if (isRunning) {
-      throw StateError('Master server is already running');
+      throw StateError('Serwer Master jest już uruchomiony');
     }
     _sessionPassword = password;
     _sessionName = sessionName;

@@ -112,6 +112,11 @@ class _MyAppState extends ConsumerState<MyApp> {
 
     return MaterialApp.router(
       title: 'BandSync',
+      // Force Polish UI: framework-level labels from the material_ui fork
+      // (text selection menus, back button tooltips, etc.) default to
+      // English without explicit localization delegates.
+      locale: const Locale('pl'),
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: ThemeData(
         brightness: Brightness.dark,
         colorScheme: const ColorScheme.dark(

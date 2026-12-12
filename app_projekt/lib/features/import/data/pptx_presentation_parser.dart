@@ -43,7 +43,7 @@ Future<PresentationAnalysis> parsePresentationArchive({
 
   final slidePositions = _readSlidePositions(files);
   if (slidePositions.isEmpty) {
-    throw const FormatException('Presentation contains no slides');
+    throw const FormatException('Prezentacja nie zawiera slajdów');
   }
 
   // Cache decoded slide documents; slides are read multiple times (table of
@@ -53,7 +53,7 @@ Future<PresentationAnalysis> parsePresentationArchive({
     return slideCache.putIfAbsent(path, () {
       final file = files[path];
       if (file == null) {
-        throw FormatException('Missing slide file: $path');
+        throw FormatException('Brak pliku slajdu: $path');
       }
       return XmlDocument.parse(utf8.decode(file.content));
     });
@@ -115,7 +115,7 @@ class _TocEntry {
 Map<int, String> _readSlidePositions(Map<String, ArchiveFile> files) {
   final presentationFile = files['ppt/presentation.xml'];
   if (presentationFile == null) {
-    throw const FormatException('Missing ppt/presentation.xml');
+    throw const FormatException('Brak pliku ppt/presentation.xml');
   }
   final presentation = XmlDocument.parse(utf8.decode(presentationFile.content));
   final rels = _readRelationships(files, 'ppt/_rels/presentation.xml.rels');

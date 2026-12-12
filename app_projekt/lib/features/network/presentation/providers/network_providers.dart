@@ -504,7 +504,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     ref.onDispose(() async {
       await stopDiscovery();
       await _service.disconnect();
-      _pendingAuth?.completeError(StateError('client disposed'));
+      _pendingAuth?.completeError(StateError('Połączenie klienta zakończone'));
     });
     return _buildStatus();
   }

@@ -82,7 +82,7 @@ class _NetworkSessionScreenState extends ConsumerState<NetworkSessionScreen> {
           controller: controller,
           autofocus: true,
           obscureText: true,
-          decoration: const InputDecoration(labelText: 'Hasło sesji мастера'),
+          decoration: const InputDecoration(labelText: 'Hasło sesji Master'),
           onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
         ),
         actions: [

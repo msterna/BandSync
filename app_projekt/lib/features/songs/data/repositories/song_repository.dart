@@ -330,13 +330,13 @@ class SongRepositoryImpl implements SongRepository {
       return; // Don't seed if not empty
     }
 
-    // Sample songs data
+    // Sample songs data (Polish demo hymns shown on a fresh installation)
     final sampleSongs = [
       {
         'title': 'Amen',
         'bpm': 72,
         'timeSignature': '4/4',
-        'altTitles': ['Amen Corner', 'Amen Break'],
+        'altTitles': ['Amen (wariant)', 'Amen (krótka wersja)'],
         'tags': ['Do Ducha', 'Psalmy'],
         'chordSets': [
           {
@@ -349,116 +349,116 @@ class SongRepositoryImpl implements SongRepository {
         'lyrics': 'Amen, amen, amen\n---\nAmen, amen, amen'
       },
       {
-        'title': 'Amazing Grace',
+        'title': 'Błogosławiona łaska',
         'bpm': 60,
         'timeSignature': '3/4',
-        'altTitles': ['Amazing Grace Full', 'Grace'],
+        'altTitles': ['Błogosławiona łaska (pełna)', 'Łaska Boża'],
         'tags': ['Do Ducha', 'Psalmy'],
         'chordSets': [
           {
             'key': 'G',
             'capo': 0,
-            'chords': 'G   C   D   Em\nAmazing grace, how sweet the sound',
+            'chords': 'G   C   D   Em\nBłogosławiona łasko, jak słodki dźwięk',
             'isDefault': true
           }
         ],
-        'lyrics': 'Amazing grace, how sweet the sound\nThat saved a wretch like me\n---\nI once was lost but now am found'
+        'lyrics': 'Błogosławiona łasko, jak słodki dźwięk\nCo ocalił takiego grzesznika jak ja\n---\nByłem zgubiony, lecz teraz jestem odnaleziony'
       },
       {
-        'title': 'Blessed Be',
+        'title': 'Niech będzie błogosławione',
         'bpm': 70,
         'timeSignature': '4/4',
-        'altTitles': ['Blessed Be You'],
+        'altTitles': ['Niech będzie błogosławione imię'],
         'tags': ['Do Ducha'],
         'chordSets': [
           {
             'key': 'Dm',
             'capo': 0,
-            'chords': 'Dm   G   C   F\nBlessed be the name',
+            'chords': 'Dm   G   C   F\nNiech będzie błogosławione imię',
             'isDefault': true
           }
         ],
-        'lyrics': 'Blessed be the name\nThat\'s on the lips of God\n---\nBlessed be the name\nOf the Lord'
+        'lyrics': 'Niech będzie błogosławione imię\nKtóre jest na ustach Boga\n---\nNiech będzie błogosławione imię\nPana'
       },
       {
-        'title': 'Come Thou Fount',
+        'title': 'Pryszło źródło',
         'bpm': 66,
         'timeSignature': '3/4',
-        'altTitles': ['Come Thou Fount of Every Blessing'],
+        'altTitles': ['Pryszło źródło wszelkiego błogosławieństwa'],
         'tags': ['Do Ducha', 'Psalmy'],
         'chordSets': [
           {
             'key': 'F',
             'capo': 0,
-            'chords': 'F   C   G   Am\nCome thou fount of every blessing',
+            'chords': 'F   C   G   Am\nPryszło źródło wszelkiego błogosławieństwa',
             'isDefault': true
           }
         ],
-        'lyrics': 'Come thou fount of every blessing\nTune my heart to sing thy grace\n---\nStreams of mercy, never ceasing\nCall for songs of praise'
+        'lyrics': 'Pryszło źródło wszelkiego błogosławieństwa\nNastrój moje serce do śpiewania o Twojej łasce\n---\nPotoki miłosierdzia, bez przerwy płynące\nWzywają pieśni chwały'
       },
       {
-        'title': 'Dancing in the Dark',
+        'title': 'Taniec w ciemności',
         'bpm': 112,
         'timeSignature': '4/4',
-        'altTitles': ['Dancing'],
+        'altTitles': ['Taniec'],
         'tags': ['O krzyżu'],
         'chordSets': [
           {
             'key': 'Am',
             'capo': 0,
-            'chords': 'Am   F   C   G\nDancing in the dark',
+            'chords': 'Am   F   C   G\nTaniec w ciemności',
             'isDefault': true
           }
         ],
-        'lyrics': 'Dancing in the dark\n---\nDancing in the dark'
+        'lyrics': 'Taniec w ciemności\n---\nTaniec w ciemności'
       },
       {
-        'title': 'Eternal Father',
+        'title': 'Wieczny Ojcze',
         'bpm': 60,
         'timeSignature': '3/4',
-        'altTitles': ['Eternal Father Strong to Save'],
+        'altTitles': ['Wieczny Ojcze, silny, by ratować'],
         'tags': ['Do Ducha'],
         'chordSets': [
           {
             'key': 'C',
             'capo': 0,
-            'chords': 'C   G   Am  F\nEternal father, strong to save',
+            'chords': 'C   G   Am  F\nWieczny Ojcze, silny, by ratować',
             'isDefault': true
           }
         ],
-        'lyrics': 'Eternal father, strong to save\nWho o\'er the raging billows stand\n---\nThou who didst so loved the world\nThou didst give thy only son'
+        'lyrics': 'Wieczny Ojcze, silny, by ratować\nKtóry stoisz nad wściekłymi falami\n---\nTy, który tak umiłował świat\nŻe dał swego jedynego syna'
       },
       {
-        'title': 'For the Sake of His Name',
+        'title': 'Dla Jego imienia',
         'bpm': 100,
         'timeSignature': '4/4',
-        'altTitles': ['For the Sake'],
+        'altTitles': ['Dla imienia'],
         'tags': ['O krzyżu'],
         'chordSets': [
           {
             'key': 'D',
             'capo': 0,
-            'chords': 'D   A   B   G#m\nFor the sake of his name',
+            'chords': 'D   A   B   G#m\nDla Jego imienia',
             'isDefault': true
           }
         ],
-        'lyrics': 'For the sake of his name\n---\nFor the sake of his name'
+        'lyrics': 'Dla Jego imienia\n---\nDla Jego imienia'
       },
       {
-        'title': 'Go Tell It On the Mountain',
+        'title': 'Powiedzcie to na górach',
         'bpm': 76,
         'timeSignature': '4/4',
-        'altTitles': ['Tell It On the Mountain'],
+        'altTitles': ['Na górach i wszędzie'],
         'tags': ['Do Ducha', 'Psalmy'],
         'chordSets': [
           {
             'key': 'G',
             'capo': 0,
-            'chords': 'G   C   D   Em\nGo tell it on the mountain',
+            'chords': 'G   C   D   Em\nPowiedzcie to na górach',
             'isDefault': true
           }
         ],
-        'lyrics': 'Go tell it on the mountain\nOver the hill and everywhere\n---\nGo tell it on the mountain\nThat Jesus Christ is born'
+        'lyrics': 'Powiedzcie to na górach\nNad wzgórzami i wszędzie\n---\nPowiedzcie to na górach\nŻe narodził się Jezus Chrystus'
       }
     ];
 
