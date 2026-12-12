@@ -49,6 +49,7 @@ app.*.map.json
 
 # Build artifacts
 **/ephemeral/
+*.ipa
 
 # Private presentation files
 *.pptx
