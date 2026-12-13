@@ -1,4 +1,4 @@
-package com.example.app_projekt
+package pl.bandsync.app
 
 import io.flutter.embedding.android.FlutterActivity
 

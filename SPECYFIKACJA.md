@@ -10,6 +10,13 @@
 - **Baza danych:** lokalny SQLite przez `drift` — **schemat w wersji 3** (`schemaVersion = 3`), z migracjami `addColumn`.
 - **Wsparcie Web:** otwarcie bazy przez `open_connection_io.dart` / `open_connection_web.dart` z workerem WASM (`web/drift_worker.js` + `web/sqlite3.wasm`).
 - **Praca offline-first:** pełne działanie bez internetu i chmury. Identyfikatorem piosenki jest `UUID` (dwie różne aranżacje mogą mieć ten sam tytuł).
+- **Konfiguracja Androida (Krok 4C-1):**
+  - Nazwa aplikacji **`BandSync`** (`android:label` w `AndroidManifest.xml`); identyfikator pakietu **`pl.bandsync.app`** (`namespace` i `applicationId` w `android/app/build.gradle.kts`, `MainActivity` w pakiecie `pl.bandsync.app`).
+  - Uprawnienia (w manifeście `main`, nie tylko `debug`): `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` (wymagane przez `bonsoir`/mDNS), `NEARBY_WIFI_DEVICES` z flagą `android:usesPermissionFlags="neverForLocation"` (Android 13+ / API 33+ — skany Wi-Fi w bliskim zasięgu **bez wymuszania GPS**) oraz `WAKE_LOCK` (`wakelock_plus` — ekran włączony na scenie).
+  - Otwieranie i import plików (`.pptx`, `.ppsx`, `.zip`, `.json`) przez `file_picker` na **SAF** (`ACTION_OPEN_DOCUMENT` / `ACTION_CREATE_DOCUMENT`) — **bez legacy `READ/WRITE_EXTERNAL_STORAGE`** na Androidzie 10–15; w manifeście tylko `<queries>` dla obsługiwanych typów MIME (package visibility Android 11+).
+  - **Tryb poziomy i wycięcie kamery:** `android:windowLayoutInDisplayCutoutMode=shortEdges` w `res/values/styles.xml` i `res/values-night/styles.xml` — aplikacja renderuje się pod wycięcie (analogicznie do Dynamic Island na iOS), a `SafeArea` konsumuje wynikające wcięcia. Kolory pasków systemowych (`statusBarColor` / `navigationBarColor`) to `#0D0D0D` — spójne z ciemnym motywem scenicznym.
+  - **Ochrona przed dolnym paskiem nawigacji (3 przyciski / gesty, edge-to-edge na Android 15+):** stałe dolne elementy każdego ekranu zostają powyżej `MediaQuery.viewPaddingOf(context).bottom` — dolny pasek zakładek `PageTabBar` (role sceniczne w `SafeArea`), boczny pasek liter w Śpiewniku (lista przewijana pełnym ekranem, pasek unosi się o wcięcie), przyciski akcji (Import w `SafeArea`, „Zapisz" w `AppBar` edytora). Wyjątek celowy: Wokal — siatka stref dotyku pokrywa cały ekran. Zweryfikowane testem widgetowym `test/android_navigation_bar_test.dart` (symulacja Androida 412×915 z paskiem 48 px: wszystkie elementy `y ≤ 867`).
+  - Ikony: **adaptacyjne** (API 26+) generowane przez `flutter_launcher_icons` z tego samego `assets/icon/app_icon.png` dla `adaptive_icon_background` i `adaptive_icon_foreground` + legacy `mipmap-*/ic_launcher.png` dla starszych API; `android:icon="@mipmap/ic_launcher"`.
 
 ## 2. Architektura folderów
 
@@ -150,7 +157,7 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
   1. Najpierw sekcja **„Tytuły, tytuły alternatywne i tagi”** (`titleMatches` — z podtytułami `Tag: …` oraz `→ Tytuł główny` dla trafień w tytuł alternatywny).
   2. Poniżej sekcja **„Dopasowania w treści”** (`lyricsMatches`) — kafelki utworów wyświetlają **podgląd trafionej linijki tekstu** (pierwsza linijka zawierająca zapytanie, case-insensitive; `maxLines: 2`).
 - **Szachownica liter** (`LetterGrid` — `GridView` dużych kafelków z aktywnymi literami) nad listą wyników.
-- **Boczny pasek szybkiego przewijania** (`AlphabetBar`, prawa krawędź, pełna wysokość): skok do sekcji literowej; symbol **`#` zawsze przeskakuje do sekcji tagów** na dole listy.
+- **Boczny pasek szybkiego przewijania** (`AlphabetBar`, prawa krawędź, pełna wysokość): skok do sekcji literowej; symbol **`#` zawsze przeskakuje do sekcji tagów** na dole listy. Dołek paska (32 px + `MediaQuery.viewPaddingOf(context).bottom`) zostaje zawsze powyżej dolnego paska nawigacji Androida — lista przewija się pełnym ekranem, ale stały pasek liter nie zasłania go.
 - Sekcje: **Ostatnio otwierane** (10 ostatnich), grupy utworów według pierwszej litery, **sekcja tagów** na samym dole (dotknięcie tagu filtruje listę).
 
 ## 8. Sieć Wi-Fi: Master (serwer) + Klienci

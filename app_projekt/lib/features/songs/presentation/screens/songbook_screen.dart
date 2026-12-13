@@ -233,11 +233,23 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
                   ),
                 ),
               Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(4.0, 8.0, 6.0, 32.0),
-                  child: AlphabetBar(
-                    activeLetters: activeLetters,
-                    onLetterTap: _scrollToLetter,
+                child: Builder(
+                  // The host keeps the songbook full-bleed at the bottom
+                  // (HomeScreen: SafeArea(bottom: false)), so the fixed
+                  // alphabet bar must lift itself above the system bottom
+                  // inset — otherwise Android's 3-button navigation bar
+                  // covers the `#` and the last letters.
+                  builder: (context) => Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      4.0,
+                      8.0,
+                      6.0,
+                      32.0 + MediaQuery.viewPaddingOf(context).bottom,
+                    ),
+                    child: AlphabetBar(
+                      activeLetters: activeLetters,
+                      onLetterTap: _scrollToLetter,
+                    ),
                   ),
                 ),
               ),

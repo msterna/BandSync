@@ -34,6 +34,7 @@ Pełna specyfikacja funkcjonalna: [SPECYFIKACJA.md](SPECYFIKACJA.md).
 
 - **Dolny pasek zakładek** (`PageTabBar`) przełącza karty kliknięciem etykiety (po jego ukryciu — wyłącznie przeciąganie); działa też na myszy/trackpadzie/stylusie.
 - **Tryb poziomy (Landscape) / Dynamic Island:** w poziomie wcięcie boczne jest asymetryczne (~59 px po stronie Dynamic Island, ~20 px po przeciwnej) — cała zawartość widoków scenicznych (tekst, akordy, nagłówki `Tonacja`/`Capo`/`Transpozycja`, przyciski i dolny pasek zakładek) jest obejmowana przez `SafeArea` (margines lewy i prawy oraz dolny), niezależnie od strony wyspy; dopasowanie czcionki **`AUTO`** (2D binary search `TextPainter`) mierzy przestrzeń **wewnątrz** `SafeArea`, nigdy pełny `MediaQuery.size` sprzed niej. Wyjątek: Wokal — siatka stref dotyku pokrywa cały ekran, a treść slajdu, licznik i ikonka czcionki mają własne `SafeArea`.
+- **Android — wycięcie kamery i dolny pasek nawigacji:** manifest stosuje `android:windowLayoutInDisplayCutoutMode=shortEdges` (w poziomie `SafeArea` omija wycięcie przedniej kamery, analogicznie do Dynamic Island), a kolory pasków systemowych to `#0D0D0D` (ciemny motyw sceniczny). Stałe dolne elementy (dolny pasek zakładek `PageTabBar`, boczny pasek liter Śpiewnika, przyciski akcji) zostają zawsze powyżej dolnego wcięcia systemowego (`SafeArea` / `MediaQuery.viewPaddingOf(context).bottom`) — systemowe 3 przyciski nawigacji (albo pasek gestów w edge-to-edge na Android 15+) nigdy ich nie zasłaniają; test: `test/android_navigation_bar_test.dart` (Android 412×915, pasek 48 px).
 - **Śpiewnik:** zwijany `AppBar`, wyszukiwarka 2-stopniowa (tytuły/alternatywy/tagi → treść) z podglądem trafionej linijki tekstu, szachownica liter i boczny pasek szybkiego przewijania ze skokiem `#` do tagów.
 - **Wiele zestawów akordów na utwór** z przypisaniem domyślnego zestawu do profili; 100% zachowanie białych znaków w czcionce `monospace`; transpozycja ma charakter wyłącznie informacyjny (nigdy nie przelicza akordów ani tonacji).
 - **Sieć Wi-Fi (Master/Klient):** serwer na `shelf_web_socket` z rozgłoszeniem mDNS (`bonsoir`), klient z historią zapisanych serwerów, śledzenie na żywo (utwór i slajd) oraz dwukierunkowa synchronizacja lokalnej bazy SQLite z ekranem diff dla konfliktów i inteligentnym łączeniem profili.
@@ -89,13 +90,23 @@ Weryfikacja (kryterium przyjęcia zmian):
 ```bash
 flutter analyze        # bez ostrzeżeń i błędów
 flutter test           # wszystkie testy widgetowe i jednostkowe
+flutter build apk --debug   # opcjonalnie: pełna kompilacja Androida (Gradle + manifest)
 ```
 
 Wymagany Flutter 3.x (Dart ^3.14); do pracy sieciowej urządzenia muszą znajdować się w tej samej sieci Wi-Fi (na macOS/iOS zezwól na mDNS/Bonjour).
 
+### Android
+
+- Nazwa aplikacji: **BandSync**; identyfikator pakietu: **`pl.bandsync.app`** (`namespace` / `applicationId` w `app_projekt/android/app/build.gradle.kts`).
+- Uprawnienia w `app_projekt/android/app/src/main/AndroidManifest.xml` (main, nie tylko debug): `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` (mDNS/`bonsoir`), `NEARBY_WIFI_DEVICES` z `neverForLocation` (Android 13+, bez GPS) i `WAKE_LOCK` (wakelock sceniczny).
+- Import plików (`.pptx` / `.ppsx` / `.zip` / `.json`) działa przez `file_picker` na SAF — **bez** starszych uprawnień do pamięci na Androidzie 10–15.
+- Tryb poziomy: `windowLayoutInDisplayCutoutMode=shortEdges` (wycięcie kamery obsługiwane przez `SafeArea`), paski systemowe w kolorze `#0D0D0D`.
+
 ## Ikona aplikacji
 
-Wszystkie ikony platform (Android, iOS, macOS, Web) generowane są z **jednego pliku źródłowego** `app_projekt/assets/icon/app_icon.png` (1024×1024 px, **bez przezroczystości**) przez pakiet `flutter_launcher_icons` (konfiguracja `flutter_launcher_icons:` w `app_projekt/pubspec.yaml`: `android: true`, `ios: true` + `remove_alpha_ios: true`, `macos: {generate: true}`, `web: {generate: true}`). Obecny plik to ikona zastępcza — złota fala dźwiękowa na tle `#ADC5E8`.
+Wszystkie ikony platform (Android, iOS, macOS, Web) generowane są z **jednego pliku źródłowego** `app_projekt/assets/icon/app_icon.png` (1024×1024 px, **bez przezroczystości**) przez pakiet `flutter_launcher_icons` (konfiguracja `flutter_launcher_icons:` w `app_projekt/pubspec.yaml`: `android: true`, `ios: true` + `remove_alpha_ios: true`, `macos: {generate: true}`, `web: {generate: true}`).
+
+Android: oprócz klasycznych `mipmap-*/ic_launcher.png` (API < 26) generowana jest **ikona adaptacyjna** (`mipmap-anydpi-v26/ic_launcher.xml`) — ten sam plik źródłowy służy jako `adaptive_icon_background` **i** `adaptive_icon_foreground` (przycinany o 16% do strefy bezpiecznej), dzięki czemu każdy mask launcher (koło, squircle, łza) pokazuje to samo wyśrodkowane odznaczenie. `AndroidManifest.xml` wskazuje `android:icon="@mipmap/ic_launcher"`.
 
 Podmiana ikony na docelowe logo:
 

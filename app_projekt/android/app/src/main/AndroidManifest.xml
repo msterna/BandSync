@@ -1,12 +1,22 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- BandSync network features: WebSocket master/client over Wi-Fi and
          mDNS (bonsoir) discovery of _bandsync._tcp services. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
+    <!-- Android 13+ (API 33+): proximity-based Wi-Fi scans for the mDNS
+         browser without enabling device location. The neverForLocation flag
+         keeps the app from ever being granted location via this permission. -->
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s"/>
+    <!-- Stage mode: wakelock_plus keeps the screen on during a live set. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <application
-        android:label="app_projekt"
+        android:label="BandSync"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
@@ -46,6 +56,33 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- File import (.pptx / .ppsx / .zip presentations, .json backups)
+             uses file_picker over the Storage Access Framework
+             (ACTION_OPEN_DOCUMENT / ACTION_CREATE_DOCUMENT), so no legacy
+             READ/WRITE_EXTERNAL_STORAGE permissions are needed on
+             Android 10-15. These queries only keep the system document
+             providers and viewers for the supported types resolvable under
+             Android 11+ package visibility. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.slideshow"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:mimeType="application/vnd.ms-powerpoint"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:mimeType="application/zip"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:mimeType="application/json"/>
         </intent>
     </queries>
 </manifest>

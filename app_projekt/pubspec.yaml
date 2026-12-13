@@ -119,6 +119,11 @@ flutter:
 #   dart run flutter_launcher_icons
 flutter_launcher_icons:
   image_path: "assets/icon/app_icon.png"
+  # Android adaptive icon (API 26+): the opaque circular badge works as both
+  # the full-bleed background and the masked foreground, so every launcher
+  # mask (circle, squircle, teardrop) shows the same centered badge.
+  adaptive_icon_background: "assets/icon/app_icon.png"
+  adaptive_icon_foreground: "assets/icon/app_icon.png"
   android: true
   ios: true
   remove_alpha_ios: true
