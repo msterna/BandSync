@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 import 'package:app_projekt/core/database/app_database.dart';
 import 'package:app_projekt/core/database/database_provider.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
+import 'package:app_projekt/features/musician_profiles/domain/entities/musician_profile_entity.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_role.dart';
 import 'package:app_projekt/features/musician_profiles/domain/use_cases/musician_profile_use_cases.dart';
 import 'package:app_projekt/features/network/data/client_connection_service.dart';
@@ -487,6 +488,11 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   BonsoirDiscovery? _discovery;
   final Map<String, DiscoveredServer> _discoveredServers = {};
   Completer<NetworkMessage>? _pendingAuth;
+  /// Correlation id of the `auth_request` in flight; the master echoes it in
+  /// the `auth_response` so an answer to an earlier request can never
+  /// complete a newer one (the master greets with an uncorrelated
+  /// `password_required` right after the upgrade, before any request).
+  String? _pendingAuthRequestId;
   ClientConnectionState _state = ClientConnectionState.disconnected;
   String? _host;
   int? _port;
@@ -499,12 +505,20 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   String? _lastSyncError;
   PendingProfileMatch? _pendingProfileMatch;
 
+  /// Per-connection profile-match verdict gate: completed when the master
+  /// has delivered its single verdict (`profile_match` or
+  /// `profile_match_clear`) for the announced profile, or when the
+  /// connection is torn down. `null` when the gate is not armed (the
+  /// client has no active profile, so nothing needs protecting).
+  Completer<void>? _profileMatchVerdict;
+
   @override
   Future<ClientStatus> build() async {
     ref.onDispose(() async {
       await stopDiscovery();
       await _service.disconnect();
       _pendingAuth?.completeError(StateError('Połączenie klienta zakończone'));
+      _pendingAuthRequestId = null;
     });
     return _buildStatus();
   }
@@ -662,6 +676,11 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
         host: host,
         port: port,
       );
+      // The master answers an announced profile with exactly one verdict
+      // (`profile_match` or `profile_match_clear`); the first snapshot
+      // upload of this connection waits for it so a local duplicate profile
+      // can never reach the master ahead of the user's merge decision.
+      _armProfileMatchVerdict(profile);
 
       await _service.connect(
         host: host,
@@ -673,12 +692,13 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       final response = await _requestAuth(
         token: storedToken,
         deviceName: profile?.name ?? 'BandSync klient',
-        role: profile?.role ?? '?',
+        role: _announcedRole(profile),
         profileId: profile?.profileId,
       );
       await _applyAuthResponse(response, host: host, port: port);
     } catch (error) {
       await _service.disconnect();
+      _profileMatchVerdict = null;
       _state = ClientConnectionState.error;
       _errorMessage = 'Nie można połączyć się z serwerem: $error';
       _emit();
@@ -692,11 +712,12 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     _errorMessage = null;
     _emit();
     final profile = ref.read(activeMusicianProfileProvider).value;
+    _armProfileMatchVerdict(profile);
     try {
       final response = await _requestAuth(
         password: password,
         deviceName: profile?.name ?? 'BandSync klient',
-        role: profile?.role ?? '?',
+        role: _announcedRole(profile),
         profileId: profile?.profileId,
       );
       await _applyAuthResponse(response, host: _host!, port: _port!);
@@ -705,6 +726,38 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       _state = ClientConnectionState.error;
       _emit();
     }
+  }
+
+  /// Canonical role announced in `auth_request`: the legacy role names
+  /// stored in older databases are normalized (`MusicianRole.displayName`),
+  /// so the master matches them against its own vocabulary; `?` marks a
+  /// device without an active profile (the master skips profile matching).
+  static String _announcedRole(MusicianProfileEntity? profile) {
+    if (profile == null) return '?';
+    return MusicianRole.displayName(profile.role);
+  }
+
+  /// Arms the per-connection profile-match verdict gate: the master sends
+  /// exactly one verdict (`profile_match` or `profile_match_clear`) after a
+  /// successful authentication of a connection that announced a
+  /// [profileId], and [syncDatabaseNow] waits for it before uploading the
+  /// local snapshot.
+  void _armProfileMatchVerdict(MusicianProfileEntity? profile) {
+    if (profile == null) {
+      _profileMatchVerdict = null;
+      return;
+    }
+    final pending = _profileMatchVerdict;
+    if (pending == null || pending.isCompleted) {
+      _profileMatchVerdict = Completer<void>();
+    }
+  }
+
+  /// Releases the profile-match verdict gate; every release path
+  /// (matched or clear verdict, disconnect) funnels through here.
+  void _releaseProfileMatchVerdict() {
+    final pending = _profileMatchVerdict;
+    if (pending != null && !pending.isCompleted) pending.complete();
   }
 
   /// Closes the connection to the master.
@@ -721,6 +774,8 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     _serverName = null;
     _syncState = SyncState.idle;
     _pendingProfileMatch = null;
+    _releaseProfileMatchVerdict();
+    _profileMatchVerdict = null;
     _emit();
   }
 
@@ -782,6 +837,21 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   /// local database and records unresolved conflicts in
   /// [syncConflictsProvider].
   Future<void> syncDatabaseNow() async {
+    if (!_service.isConnected || _syncState == SyncState.inProgress) return;
+    // The first snapshot upload of a connection waits for the master's
+    // profile-match verdict (delivered right after authentication): until
+    // the user answers the merge dialog — or a decision is already stored
+    // for this server — the local profile may be a duplicate of a master
+    // profile and must not be uploaded. A verdict that never arrives (for
+    // example a disconnected or pre-update server) is released after a
+    // short grace period so the sync is never blocked forever.
+    final verdict = _profileMatchVerdict;
+    if (verdict != null && !verdict.isCompleted) {
+      await verdict.future.timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => _releaseProfileMatchVerdict(),
+      );
+    }
     if (!_service.isConnected || _syncState == SyncState.inProgress) return;
     _syncState = SyncState.inProgress;
     _lastSyncError = null;
@@ -854,7 +924,10 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
 
   /// Sends `auth_request` and waits for the server's `auth_response`. The
   /// active profile (`profileId`, name as [deviceName], role) is announced
-  /// so the master can match it against its own profiles.
+  /// so the master can match it against its own profiles. The `requestId`
+  /// correlates the reply: the master echoes it back, so a late answer to an
+  /// earlier request (or the uncorrelated connection greeting) can never be
+  /// mistaken for the answer to this one.
   Future<NetworkMessage> _requestAuth({
     String? token,
     String? password,
@@ -863,7 +936,9 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     String? profileId,
   }) async {
     final completer = Completer<NetworkMessage>();
+    final requestId = const Uuid().v4();
     _pendingAuth = completer;
+    _pendingAuthRequestId = requestId;
     _service.send(
       NetworkMessage(
         type: NetworkMessageType.authRequest,
@@ -873,6 +948,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
           'deviceName': deviceName,
           'role': role,
           'profileId': ?profileId,
+          'requestId': requestId,
         },
       ),
     );
@@ -883,14 +959,43 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     );
   }
 
+  /// Applies the master's `auth_response`. Replies are correlated by the
+  /// `requestId` the master echoes from the `auth_request` that produced
+  /// them: the master greets every connection with an uncorrelated
+  /// `password_required` right after the upgrade, and a late answer to an
+  /// earlier request must never complete a newer one. Only a reply whose id
+  /// matches the request in flight (or, from a pre-update master that does
+  /// not echo the id at all, any reply while a single request is pending)
+  /// is applied; everything else is dropped.
+  void _handleAuthResponse(NetworkMessage message) {
+    final requestId = message.payload['requestId'] as String?;
+    final pending = _pendingAuth;
+    if (pending != null && !pending.isCompleted) {
+      final matches = requestId == null ||
+          requestId == _pendingAuthRequestId;
+      if (!matches) return;
+      _pendingAuth = null;
+      _pendingAuthRequestId = null;
+      pending.complete(message);
+      return;
+    }
+    // No request in flight: this is the master's connection greeting (or a
+    // duplicate of a reply already applied). It tells the client a password
+    // will be needed before the first `auth_request` even round-trips.
+    if (_state != ClientConnectionState.connecting) return;
+    final success = message.payload['success'] == true;
+    final reason = message.payload['reason'] as String?;
+    if (!success && (reason == 'password_required' || reason == null)) {
+      _state = ClientConnectionState.awaitingPassword;
+      _errorMessage = null;
+      _emit();
+    }
+  }
+
   void _handleServerMessage(NetworkMessage message) {
     switch (message.type) {
       case NetworkMessageType.authResponse:
-        final pending = _pendingAuth;
-        _pendingAuth = null;
-        if (pending != null && !pending.isCompleted) {
-          pending.complete(message);
-        }
+        _handleAuthResponse(message);
       case NetworkMessageType.liveSongChanged:
         final songId = message.payload['songId'] as String?;
         if (songId == null) return;
@@ -921,6 +1026,10 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
         unawaitedGuarded(_handleSyncPayload(message));
       case NetworkMessageType.profileMatch:
         unawaitedGuarded(_handleProfileMatch(message));
+      case NetworkMessageType.profileMatchClear:
+        // The master announced "no matching profile": release the first-sync
+        // gate; there is nothing to merge and no dialog to show.
+        _releaseProfileMatchVerdict();
     }
   }
 
@@ -928,40 +1037,63 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   /// linked its profile to this server (stored in SharedPreferences), the
   /// match is applied silently so reconnects need no confirmation; otherwise
   /// the pending match is surfaced to the UI for a merge decision. A match
-  /// against the already active profile id is ignored.
+  /// against the already active profile id is ignored. The first-sync
+  /// verdict gate is released on every path.
   Future<void> _handleProfileMatch(NetworkMessage message) async {
     final matchedProfileId = message.payload['matchedProfileId'] as String?;
     final name = message.payload['name'] as String?;
     final role = message.payload['role'] as String?;
-    if (matchedProfileId == null || matchedProfileId.isEmpty) return;
-    if (_state != ClientConnectionState.connected) return;
-
-    final activeProfile = ref.read(activeMusicianProfileProvider).value;
-    if (activeProfile == null) return;
-    if (activeProfile.profileId == matchedProfileId) return;
-
-    final host = _host;
-    final port = _port;
-    if (host == null || port == null) return;
-
-    final match = PendingProfileMatch(
-      sourceProfileId: activeProfile.profileId,
-      matchedProfileId: matchedProfileId,
-      name: name ?? activeProfile.name,
-      role: role ?? activeProfile.role,
-    );
-
-    // This server was answered before: a stored profile id merges silently,
-    // a declined marker skips the whole prompt.
-    final link = await _getProfileLink(host: host, port: port);
-    if (link != null) {
-      if (link != _declinedLinkValue) {
-        await _mergeIntoMatchedProfile(match);
-      }
+    if (matchedProfileId == null || matchedProfileId.isEmpty) {
+      _releaseProfileMatchVerdict();
       return;
     }
-    _pendingProfileMatch = match;
-    _emit();
+    try {
+      // The verdict can land before [applyAuthResponse] flips the state to
+      // connected (saving the token is awaited in between): wait that grace
+      // window out instead of dropping the match.
+      await _waitWhileAuthPending();
+      if (_state != ClientConnectionState.connected) return;
+
+      final activeProfile = ref.read(activeMusicianProfileProvider).value;
+      if (activeProfile == null) return;
+      if (activeProfile.profileId == matchedProfileId) return;
+
+      final host = _host;
+      final port = _port;
+      if (host == null || port == null) return;
+
+      final match = PendingProfileMatch(
+        sourceProfileId: activeProfile.profileId,
+        matchedProfileId: matchedProfileId,
+        name: name ?? activeProfile.name,
+        role: role ?? activeProfile.role,
+      );
+
+      // This server was answered before: a stored profile id merges silently,
+      // a declined marker skips the whole prompt.
+      final link = await _getProfileLink(host: host, port: port);
+      if (link != null) {
+        if (link != _declinedLinkValue) {
+          await _mergeIntoMatchedProfile(match);
+        }
+        return;
+      }
+      _pendingProfileMatch = match;
+      _emit();
+    } finally {
+      _releaseProfileMatchVerdict();
+    }
+  }
+
+  /// Yields until the authentication flow has settled (state left
+  /// `connecting`) or the connection was lost, so a fast `profile_match`
+  /// verdict is never evaluated against a half-applied auth response.
+  Future<void> _waitWhileAuthPending() async {
+    var grace = 0;
+    while (_state == ClientConnectionState.connecting && grace < 50) {
+      grace++;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
   }
 
   /// Merges the local active profile into the master's matched profile:
@@ -1133,6 +1265,14 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     final serverName = response.payload['sessionName'] as String?;
 
     if (success) {
+      // Flip the state before any awaited side effect: the master's
+      // `profile_match` verdict can arrive while the token save below is
+      // still in flight, and a late verdict must not be evaluated against
+      // a not-yet-connected status.
+      _state = ClientConnectionState.connected;
+      _serverName = serverName ?? _serverName;
+      _errorMessage = null;
+      _emit();
       if (token != null) {
         await NetworkTokenStore.saveServerToken(
           host: host,
@@ -1140,10 +1280,6 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
           token: token,
         );
       }
-      _state = ClientConnectionState.connected;
-      _serverName = serverName ?? _serverName;
-      _errorMessage = null;
-      _emit();
       // Connected: stop the mDNS scan so the UI no longer shows a search
       // spinner. The user can restart it with "Skanuj ponownie".
       unawaitedGuarded(stopDiscovery());
@@ -1182,6 +1318,9 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   void _handleServerDisconnect() {
     _state = ClientConnectionState.disconnected;
     _errorMessage = 'Utracono połączenie z serwerem.';
+    _pendingProfileMatch = null;
+    _releaseProfileMatchVerdict();
+    _profileMatchVerdict = null;
     _emit();
   }
 }

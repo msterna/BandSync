@@ -15,6 +15,7 @@ import 'package:app_projekt/features/network/data/database_sync_service.dart';
 import 'package:app_projekt/features/network/domain/entities/sync_song_bundle.dart';
 import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 import 'package:app_projekt/features/network/presentation/screens/network_session_screen.dart';
+import 'package:app_projekt/features/network/presentation/widgets/profile_merge_dialog_host.dart';
 
 /// Test double for [ClientConnectionNotifier]: surfaces a pending profile
 /// match through the public [ClientStatus] and records the user's merge
@@ -388,7 +389,7 @@ void main() {
     );
   });
 
-  group('NetworkSessionScreen profile merge dialog', () {
+  group('profile merge dialog (global host)', () {
     Future<_FakeClientConnectionNotifier> pumpScreen(
       WidgetTester tester,
     ) async {
@@ -398,7 +399,14 @@ void main() {
           overrides: [
             clientConnectionProvider.overrideWith(() => notifier),
           ],
-          child: const MaterialApp(home: NetworkSessionScreen()),
+          // The merge dialog is offered by the app-root host, exactly as in
+          // main.dart, so it appears on top of whatever screen is open.
+          child: MaterialApp(
+            home: const NetworkSessionScreen(),
+            builder: (context, child) => ProfileMergeDialogHost(
+              child: child ?? const SizedBox.shrink(),
+            ),
+          ),
         ),
       );
       await tester.pumpAndSettle();

@@ -12,6 +12,7 @@ import 'package:app_projekt/features/song_viewer/presentation/screens/song_viewe
 import 'package:app_projekt/features/import/presentation/screens/import_presentation_screen.dart';
 import 'package:app_projekt/features/network/presentation/screens/network_session_screen.dart';
 import 'package:app_projekt/features/network/presentation/screens/sync_conflict_diff_screen.dart';
+import 'package:app_projekt/features/network/presentation/widgets/profile_merge_dialog_host.dart';
 import 'package:app_projekt/features/settings/presentation/screens/settings_screen.dart';
 import 'package:app_projekt/features/song_editor/presentation/screens/song_editor_screen.dart';
 
@@ -162,6 +163,11 @@ class _MyAppState extends ConsumerState<MyApp> {
         ),
       ),
       debugShowCheckedModeBanner: false,
+      // Host of the global profile-merge dialog: placed above the router's
+      // navigator, so the "Połącz z istniejącym" prompt appears on any
+      // screen, not only on the network one.
+      builder: (context, child) =>
+          ProfileMergeDialogHost(child: child ?? const SizedBox.shrink()),
       routerConfig: _router,
     );
   }

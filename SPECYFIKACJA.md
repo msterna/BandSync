@@ -186,8 +186,10 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 
 ### Inteligentne łączenie profili muzyków (Master ↔ Klient)
 - Klient w `auth_request` zgłasza swój **aktywny profil** (`profileId`, nazwa i rola profilu jako `deviceName`/`role`).
-- Master sprawdza w swojej bazie, czy istnieje profil o **tej samej nazwie i roli** (case-insensitive, `trim()`) z **innym `profileId`**; jeśli tak — po udanej autoryzacji wysyła do klienta komunikat **`profile_match`** (`matchedProfileId`, `name`, `role`).
+- **Korelacja odpowiedzi:** każdy `auth_request` niesie `requestId`, a Master oddaje go w `auth_response` — odpowiedź do wcześniejszego zapytania nigdy nie może zostać przyjęta za odpowiedź do nowszego (serwer nie wysyła już bezpowiązanego `password_required` bezpośrednio po połączeniu; starsze klienty bez `requestId` działają bez zmian).
+- Po udanej autoryzacji Master zawsze wysyła **wyrok dopasowania** dla zgłoszonego profilu: **`profile_match`** (`matchedProfileId`, `name`, `role`), gdy w jego bazie istnieje profil o **tej samej nazwie i roli** (case-insensitive, `trim()`) z **innym `profileId`**, albo **`profile_match_clear`**, gdy nie ma. Pierwsza synchronizacja bazy klienta **czeka na ten wyrok** (z krótką tolerancją na serwer, który wyroku nie wyśle) — lokalny profil-potencjalny duplikat nie trafia na Mastera przed decyzją użytkownika.
 - Klient, który dla danego serwera nie ma jeszcze powiązania w `SharedPreferences`, wyświetla okno dialogowe: *„Na serwerze Master istnieje już profil ‘<Nazwa> (<Rola>)’. Czy połączyć z istniejącym profilem (zachowasz jego notatki i domyślne akordy)?”* z przyciskami **„Połącz z istniejącym”** oraz **„Użyj jako nowy profil”**.
+- **Okno jest globalne:** hostuje je `ProfileMergeDialogHost` w korzeniu aplikacji (`main.dart`, nad nawigatorem routera) — pojawia się **na dowolnym ekranie** (śpiewnik, widok utworu, konfiguracja…), niezależnie od tego, w którym miejscu aplikacji klient połączył się z Masterem; własny nawigator hosta stawia okno nad każdą trasą routera.
 - **„Połącz z istniejącym”** (`mergeProfileInto` w jednej transakcji):
   - notatki lokalnego profilu są przepinane na `matchedProfileId` — per piosenka wygrywa nowsze `updatedAt` (żadna strona nie traci notatek),
   - powiązania `chord_sets.defaultProfileIds` wskazujące na stary profil są przepinane (bez duplikatów),

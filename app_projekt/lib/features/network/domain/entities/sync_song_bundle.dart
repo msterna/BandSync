@@ -57,14 +57,17 @@ class SyncSongBundle {
     );
   }
 
-  /// One chord set of a song; `defaultProfileIds` is stored as a JSON array
-  /// in the database and decoded here.
+  /// Decodes `defaultProfileIds` from either shape it appears in: the
+  /// database column (a JSON-encoded array string) or an already-decoded
+  /// snapshot map (a plain list, the form `SyncChordSet.fromMap` receives
+  /// from the wire payload). Anything else decodes to an empty list.
   static List<String> decodeDefaultProfileIds(Object? raw) {
+    if (raw is List) return raw.whereType<String>().toList();
     if (raw is! String || raw.trim().isEmpty) return const [];
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! List) return const [];
-      return decoded.whereType<String>().toList();
+      if (decoded is List) return decoded.whereType<String>().toList();
+      return const [];
     } on FormatException {
       return const [];
     }

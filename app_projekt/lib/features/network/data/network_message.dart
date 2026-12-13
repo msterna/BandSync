@@ -27,6 +27,14 @@ abstract final class NetworkMessageType {
   /// under a different `profileId`. Payload carries `matchedProfileId`,
   /// `name` and `role` so the client can offer to merge into it.
   static const String profileMatch = 'profile_match';
+
+  /// Server -> client: the profile-matching verdict when no master profile
+  /// matched the client's active profile (different `profileId`). Sent
+  /// exactly once per authenticated connection that announced a
+  /// `profileId`, so the client can release its first sync without a
+  /// timeout — the client must not upload its local (potentially duplicate)
+  /// profile before this verdict or a `profile_match` arrives.
+  static const String profileMatchClear = 'profile_match_clear';
 }
 
 /// mDNS service type advertised by masters and scanned by clients.

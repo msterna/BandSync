@@ -137,10 +137,13 @@ class MasterServerService {
 
   /// Binds the server on [defaultPort] (or the first free port up to
   /// [maxPortAttempts] further) on any IPv4 interface and returns the port
-  /// actually used.
+  /// actually used. When [port] is given, that exact port is used instead
+  /// (`0` = OS-assigned ephemeral port, handy for tests) after a single
+  /// bind attempt.
   Future<int> start({
     required String password,
     String sessionName = 'BandSync Master',
+    int? port,
   }) async {
     if (isRunning) {
       throw StateError('Serwer Master jest już uruchomiony');
@@ -154,12 +157,13 @@ class MasterServerService {
     _currentSlideIndex = null;
 
     HttpServer? server;
-    for (var attempt = 0; attempt < maxPortAttempts; attempt++) {
+    final attempts = port == null ? maxPortAttempts : 1;
+    for (var attempt = 0; attempt < attempts; attempt++) {
       try {
         server = await shelf_io.serve(
           _buildHandler(),
           InternetAddress.anyIPv4,
-          defaultPort + attempt,
+          port ?? defaultPort + attempt,
         );
         break;
       } catch (_) {
@@ -168,8 +172,10 @@ class MasterServerService {
     }
     if (server == null) {
       throw StateError(
-        'Nie udało się uruchomić serwera na żadnym z portów '
-        '$defaultPort-${defaultPort + maxPortAttempts - 1}',
+        port == null
+            ? 'Nie udało się uruchomić serwera na żadnym z portów '
+                '$defaultPort-${defaultPort + maxPortAttempts - 1}'
+            : 'Nie udało się uruchomić serwera na porcie $port',
       );
     }
     _server = server;
@@ -223,16 +229,12 @@ class MasterServerService {
     );
     _clients[connection.id] = connection;
     _connectedAt[connection.id] = DateTime.now();
-    connection.channel.sink.add(
-      jsonEncode({
-        'type': NetworkMessageType.authResponse,
-        'payload': {
-          'success': false,
-          'reason': 'password_required',
-          'sessionName': _sessionName,
-        },
-      }),
-    );
+    // No unsolicited greeting here: the client sends its first
+    // `auth_request` immediately, and every `auth_response` is correlated to
+    // the request that produced it (via the echoed `requestId`). An
+    // uncorrelated "password_required" greeting used to be indistinguishable
+    // from a reply, so a reply to the first request could complete the
+    // pending future of a second one and the real success reply was dropped.
     onStatusChanged?.call();
 
     connection.channel.stream.listen(
@@ -347,6 +349,11 @@ class MasterServerService {
   void _handleAuthRequest(_ClientConnection connection, NetworkMessage message) {
     final token = message.payload['token'] as String?;
     final password = message.payload['password'] as String?;
+    // Correlation id echoed back in the reply so the client can tell this
+    // answer apart from replies to its other (earlier or later) requests.
+    // Pre-update clients do not send one; the reply then carries none, and
+    // their answer-less matching still works.
+    final requestId = message.payload['requestId'] as String?;
     final deviceName = (message.payload['deviceName'] as String?)?.trim();
     final role = (message.payload['role'] as String?)?.trim();
     final profileId = (message.payload['profileId'] as String?)?.trim();
@@ -381,55 +388,74 @@ class MasterServerService {
           'token': ?issuedToken,
           'reason': ?reason,
           'sessionName': _sessionName,
+          'requestId': ?requestId,
         },
       }),
     );
     onStatusChanged?.call();
 
     // An authorized client that announced its active profile gets a
-    // `profile_match` hint when the master database already holds a profile
-    // with the same name and role under a different id, so the client can
-    // offer to merge into it instead of creating a duplicate.
+    // profile-matching verdict: a `profile_match` hint when the master
+    // database already holds a profile with the same name and role under a
+    // different id (the client can offer to merge into it), or a
+    // `profile_match_clear` otherwise. The verdict always arrives after the
+    // `auth_response` and before the client is allowed to upload its
+    // snapshot, so a duplicate profile can never reach the master database
+    // ahead of the user's decision.
     if (success && profileId != null && profileId.isNotEmpty) {
-      unawaitedGuarded(_sendProfileMatchIfAny(connection, profileId));
+      unawaitedGuarded(_sendProfileMatchVerdict(connection, profileId));
     }
   }
 
   /// Checks the master database for a profile matching the client's active
-  /// profile by name and role (case-insensitive) and, when found under a
-  /// different id, notifies the client with a `profile_match` message.
-  Future<void> _sendProfileMatchIfAny(
+  /// profile by name and role (case-insensitive) and sends the verdict:
+  /// `profile_match` when found under a different id, `profile_match_clear`
+  /// when there is nothing to merge into.
+  Future<void> _sendProfileMatchVerdict(
     _ClientConnection connection,
     String profileId,
   ) async {
     final matcher = profileMatcher;
-    if (matcher == null) return;
-    final name = connection.deviceName;
-    final role = connection.role;
-    if (name == 'Nieznany klient' || role == '?') return;
-    final String matchedProfileId;
-    try {
-      final matched = await matcher(
-        profileId: profileId,
-        name: name,
-        role: role,
-      );
-      if (matched == null || matched == profileId) return;
-      matchedProfileId = matched;
-    } catch (_) {
-      // A failing lookup must never break the connection.
+    if (matcher == null) {
+      _sendProfileMatchClear(connection);
       return;
     }
+    final name = connection.deviceName;
+    final role = connection.role;
+    if (name == 'Nieznany klient' || role == '?') {
+      _sendProfileMatchClear(connection);
+      return;
+    }
+    String? matched;
+    try {
+      matched = await matcher(profileId: profileId, name: name, role: role);
+    } catch (_) {
+      // A failing lookup must never break the connection: fall back to the
+      // "no match" verdict so the client sync is not left waiting.
+      matched = null;
+    }
     if (!connection.authorized) return;
+    if (matched == null || matched == profileId) {
+      _sendProfileMatchClear(connection);
+      return;
+    }
     connection.channel.sink.add(
       jsonEncode({
         'type': NetworkMessageType.profileMatch,
         'payload': {
-          'matchedProfileId': matchedProfileId,
+          'matchedProfileId': matched,
           'name': name,
           'role': role,
         },
       }),
+    );
+  }
+
+  /// Sends the "no matching profile" verdict to [connection].
+  void _sendProfileMatchClear(_ClientConnection connection) {
+    if (!connection.authorized) return;
+    connection.channel.sink.add(
+      jsonEncode({'type': NetworkMessageType.profileMatchClear, 'payload': {}}),
     );
   }
 

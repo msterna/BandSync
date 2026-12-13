@@ -100,43 +100,6 @@ class _NetworkSessionScreenState extends ConsumerState<NetworkSessionScreen> {
     return password;
   }
 
-  /// Offers the merge decision when the master already knows a profile with
-  /// the same name and role as this device's active one: merging keeps the
-  /// existing profile's notes and default chord sets, while "new profile"
-  /// keeps the local profile as it is (and stops asking for this server).
-  Future<void> _askProfileMerge(PendingProfileMatch match) async {
-    final choice = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Połączenie profili muzyka'),
-        content: Text(
-          "Na serwerze Master istnieje już profil "
-          "'${match.name} (${MusicianRole.displayName(match.role)})'. "
-          'Czy połączyć z istniejącym profilem (przejmiesz jego dane, '
-          'notatki i domyślne akordy), czy utworzyć nowy osobny profil?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Użyj jako nowy profil'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Połącz z istniejącym'),
-          ),
-        ],
-      ),
-    );
-    if (choice == null) return;
-    if (!mounted) return;
-    final notifier = ref.read(clientConnectionProvider.notifier);
-    if (choice) {
-      await notifier.applyProfileMatch();
-    } else {
-      await notifier.dismissProfileMatch();
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final modeAsync = ref.watch(networkModeProvider);
@@ -156,18 +119,9 @@ class _NetworkSessionScreenState extends ConsumerState<NetworkSessionScreen> {
       }
     });
 
-    // Ask whether to merge into the master's existing profile whenever the
-    // server reports a name/role match for this device's active profile.
-    ref.listen(
-      clientConnectionProvider.select(
-        (asyncValue) => asyncValue.value?.pendingProfileMatch,
-      ),
-      (previous, next) {
-        if (next != null && previous != next) {
-          _askProfileMerge(next);
-        }
-      },
-    );
+    // The profile-merge prompt ("Połącz z istniejącym") is shown globally
+    // by ProfileMergeDialogHost in the app root (main.dart), so it appears
+    // on every screen, not only on this one.
 
     // Live song/slide following is handled globally in the app root
     // (main.dart), so it keeps working outside this screen.
