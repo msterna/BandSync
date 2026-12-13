@@ -13,7 +13,7 @@ Pełna specyfikacja funkcjonalna: [SPECYFIKACJA.md](SPECYFIKACJA.md).
 | **Gitara** (`GuitaristView`) | 3 przesuwane karty **`Tekst ← Akordy → Notatki`** ze startem na karcie środkowej; karta Akordy pokazuje **oryginalną `Tonację`** oraz **`Capo`** z domyślnego zestawu akordów profilu — **bez transpozycji wcale**. |
 | **Instrument** (`InstrumentalistView` — także inne role instrumentalne: Gitara basowa, Pianino, Klawisz…) | Te same 3 karty, ale **bez Capo**: oryginalna `Tonacja` + **kontrolka transpozycji −12..+12 półtonów** (`−1` / `+1`, klik w odczyt resetuje do 0) — wartość **informacyjna** dla ustawienia Transpose w instrumencie (akordy i tonacja zawsze w oryginalnym zapisie), trwale zapisana per `songId` + `profileId`, nieaktywna przy globalnej blokadzie scenicznej. |
 | **Perkusja** | 3 karty **`Tekst ← Metronom → Notatki`**: duży odczyt **BPM** i **metrum**, lampka pulsująca w tempie (akcent na 1. bicie), sceniczny START/STOP, szybkie przyciski tempa (±1/±5) i opcja **auto-startu** metronomu per utwór. |
-| **Realizator** (`SoundEngineerView`) | Pojedynczy ekran **bez** dolnego paska zakładek: duży tytuł utworu + sekcja **notatek realizatora** per utwór i profil, edycja przez `LongPress` lub dyskretną ikonkę edycji. |
+| **Realizator** (`SoundEngineerView`) | Pojedynczy ekran **bez** dolnego paska zakładek: duży tytuł utworu + sekcja **notatek realizatora** per utwór i profil, edycja przez `LongPress` lub dyskretną ikonkę edycji, **reaktywne odświeżanie** notatek przez `songDatabaseRevisionProvider`. |
 | **Skrzypce** (`ViolinistView`) | 3 karty **`Tekst ← Tytuł → Notatki`** — zoptymalizowane pod słaby wzrok: karta Tytuł bez akordów, na górze duża **`Tonacja`**, niżej tytuł utworu **każde słowo w osobnej linii**, skalowany 2D `AUTO` tak, że najdłuższe słowo wypełnia szerokość karty. |
 | **Wokal** | Tryb slajdowy **bez `AppBar`** — po slajdzie (separator `---`), skalowanie tekstu **2D `AUTO`** w czasie rzeczywistym, proporcjonalna siatka **5 stref dotyku** `1/4 \| 1/2 \| 1/4` (góra: powrót do Śpiewnika / skok na 1. slajd, środek: poprzedni/następny slajd + LongPress → edytor, dół: **Czarny Ekran**), licznik `Slajd X / Y`. |
 
@@ -41,6 +41,7 @@ Pełna specyfikacja funkcjonalna: [SPECYFIKACJA.md](SPECYFIKACJA.md).
 - **Inteligentne łączenie profili z Masterem (anty-duplikat):** Klient przy `auth_request` zgłasza swój aktywny profil; Master wyszukuje w swojej bazie profil o tej samej **nazwie** (case-insensitive, `trim()`) i **znormalizowanej roli** (`MusicianRole.displayName` — akceptuje też nazwy legacy typu „Gitarzysta”) pod **innym `profileId`** i po autoryzacji wysyła podpowiedź `profile_match`. Klient (po świeżej instalacji ma nowo wygenerowany UUID) dostaje dialog: **„Połącz z istniejącym”** — przejmuje UUID, notatki i domyślne akordy profilu Mastera (`mergeProfileInto`: notatki przepinane per utwór z priorytetem nowszego `updatedAt`, `relinkProfilePrefs` przenosi per-profilowe ustawienia, tymczasowy duplikat znika z bazy, `active_profile_id` wskazuje profil Mastera, natychmiastowa re-synchronizacja) — albo **„Użyj jako nowy profil”** — oba profile pozostają osobne. Decyzja jest pamiętana per serwer (`host:port → profileId`/znacznik odmowy w `SharedPreferences`), więc kolejne połączenia scalają profil automatycznie lub już bez okna; do momentu decyzji niepołączony profil jest wyłączany z uploadu snapshotu (`withoutProfile`), więc baza Mastera nie jest zaśmiecana duplikatem.
 - **Edytor i import:** tytuły alternatywne, tagi, notatki per profil, import `.pptx`/`.ppsx`, ZIP `.txt` (format Funtownika) i `.json`.
 - **Wiele profili muzyków** na jednym instrumencie (np. „Gitara 1”, „Gitara 2”), każdy ze własnymi notatkami i przełącznikami widoku.
+- **Pełna polonizacja interfejsu** — zero znaków cyrylicy; pilnowane testem `test/localization_audit_test.dart` przy uruchamianiu aplikacji z `Locale('pl')` + `GlobalMaterialLocalizations.delegates`.
 
 ## Stack technologiczny
 
@@ -85,7 +86,7 @@ Kod generowany Drift/freezed (`.g.dart`, `.freezed.dart`) jest **za-commitowany 
 dart run build_runner build --delete-conflicting-outputs
 ```
 
-Weryfikacja (kryterium przyjęcia zmian):
+Weryfikacja (kryterium przyjęcia zmian; stan obecnego audytu: `flutter analyze` — 0 uwag, `flutter test` — **61/61** testów przechodzi):
 
 ```bash
 flutter analyze        # bez ostrzeżeń i błędów
