@@ -9,7 +9,7 @@
 ## Zasady generowania kodu
 - Zawsze rozdzielaj logikę biznesową od warstwy UI (widgety powinny być możliwie proste i reużywalne).
 - Używaj `const` wszędzie tam, gdzie to możliwe, dla optymalizacji wydajności.
-- Po każdej większej zmianie w kodzie uruchom w terminalu `flutter analyze` i `flutter test` oraz napraw wszystkie ostrzeżenia, błędy i testy przed zakończeniem zadania (kryterium przyjęcia: analyze bez uwag, wszystkie testy zielone — stan audytu 13.12.2026: 0 uwag, 61/61 testów).
+- Po każdej większej zmianie w kodzie uruchom w terminalu `flutter analyze` i `flutter test` oraz napraw wszystkie ostrzeżenia, błędy i testy przed zakończeniem zadania (kryterium przyjęcia: analyze bez uwag, wszystkie testy zielone — stan audytu 14.12.2026: 0 uwag, 64/64 testów).
 - Komunikuj się ze mną w języku polskim, ale nazwy zmiennych, klas i komentarze w kodzie pisz po angielsku.
 - W przypadku zapytań Drift używaj składni `(db.select(t)..where(...)).get()` oraz `isIn(...)` zamiast `contains(...)`.
 - W przypadku Riverpod używaj `AsyncValue` z metodą `.when(data: ..., loading: ..., error: ...)` zamiast `AsyncSnapshot`.
@@ -18,7 +18,11 @@
 - W Riverpod 3.5 nie używamy `StateProvider` ani `.valueOrNull` — używamy `NotifierProvider` oraz `.value` / `.when(...)`.
 
 ## Zasady domenowe (BandSync)
-- Nigdy nie przeliczaj akordów ani tonacji przy transpozycji — wartość −12..+12 półtonów (`InstrumentalistView`, klucz `transposition_<songId>_<profileId>`) jest wyłącznie informacyjna dla ustawienia Transpose w instrumencie; akordy i tonacja są zawsze wyświetlane w oryginalnym zapisie z bazy.
+- Nigdy nie przeliczaj akordów ani tonacji przy transpozycji — wartość −12..+12 półtonów (`InstrumentalistView`, klucz `transposition_<songId>_<profileId>`) jest wyłącznie informacyjna dla ustawienia Transpose w instrumencie; akordy i tonacja są zawsze wyświetlane w oryginalnym zapisie z bazy. Kontrolka transpozycji nie występuje w `GuitaristView` (Gitara).
+- Czcionka `AUTO`: skalowanie 2D (szerokość i wysokość) z dolnymi progami — **6 px dla akordów** (karta akordów nigdy nie przewija się poziomo) i **14 px dla tekstu ciągłego**; pomiar `TextPainter` musi używać identycznego stylu co render (sztywne `letterSpacing`, monospace dla akordów), a w poziomie mierzy wewnątrz `SafeArea` (nigdy pełny `MediaQuery.size` sprzed `SafeArea`).
+- Tryb poziomy (Dynamic Island/wycięcie): cała zawartość widoków scenicznych obejmuje `SafeArea` (margines lewy/prawy i dolny); wyjątek — siatka stref dotyku Wokalu pokrywa cały ekran.
+- Android: nazwa aplikacji `BandSync`, pakiet `pl.bandsync.app`; uprawnienia mDNS/Wi-Fi (`CHANGE_WIFI_MULTICAST_STATE`, `NEARBY_WIFI_DEVICES` z `neverForLocation`) w manifeście `main`; `windowLayoutInDisplayCutoutMode=shortEdges`; stałe dolne elementy zostają powyżej `MediaQuery.viewPaddingOf(context).bottom` (pilnuje `test/android_navigation_bar_test.dart`).
+- Synchronizacja Wi-Fi: `auth_request` z `requestId` koreluje z `auth_response` (serwer nie wysyła bezpowiązanego `password_required`); po autoryzacji Master zawsze wysyła wyrok `profile_match`/`profile_match_clear`, a pierwsza synchronizacja klienta na niego czeka; dialog łączenia duplikatu profilu jest globalny (`ProfileMergeDialogHost`); snapshoty synchronizacji zachowują `defaultProfileIds` zestawów akordów.
 - Interfejs musi pozostawać w pełni po polsku — brak znaków cyrylicy (pilnuje tego `test/localization_audit_test.dart`); nowe łańcuchy UI zawsze po polsku.
 
 ## Ochrona kontekstu (Claude Code)

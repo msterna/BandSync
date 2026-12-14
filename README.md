@@ -34,6 +34,7 @@ Pełna specyfikacja funkcjonalna: [SPECYFIKACJA.md](SPECYFIKACJA.md).
 
 - **Dolny pasek zakładek** (`PageTabBar`) przełącza karty kliknięciem etykiety (po jego ukryciu — wyłącznie przeciąganie); działa też na myszy/trackpadzie/stylusie.
 - **Tryb poziomy (Landscape) / Dynamic Island:** w poziomie wcięcie boczne jest asymetryczne (~59 px po stronie Dynamic Island, ~20 px po przeciwnej) — cała zawartość widoków scenicznych (tekst, akordy, nagłówki `Tonacja`/`Capo`/`Transpozycja`, przyciski i dolny pasek zakładek) jest obejmowana przez `SafeArea` (margines lewy i prawy oraz dolny), niezależnie od strony wyspy; dopasowanie czcionki **`AUTO`** (2D binary search `TextPainter`) mierzy przestrzeń **wewnątrz** `SafeArea`, nigdy pełny `MediaQuery.size` sprzed niej. Wyjątek: Wokal — siatka stref dotyku pokrywa cały ekran, a treść slajdu, licznik i ikonka czcionki mają własne `SafeArea`.
+- **Skalowanie `AUTO`:** dopasowanie 2D (szerokość i wysokość) bez przewijania, z dolnymi progami rozmiaru: **6 px dla akordów** (karta akordów w trybie `AUTO` nigdy nie przewija się poziomo) i **14 px dla tekstu ciągłego** (poniżej progu tekst pozostaje przewijalny); pomiar `TextPainter` używa identycznego stylu co render (sztywne `letterSpacing`), więc domyślne `letterSpacing` motywu nie poszerza dopasowanego wiersza.
 - **Android — wycięcie kamery i dolny pasek nawigacji:** manifest stosuje `android:windowLayoutInDisplayCutoutMode=shortEdges` (w poziomie `SafeArea` omija wycięcie przedniej kamery, analogicznie do Dynamic Island), a kolory pasków systemowych to `#0D0D0D` (ciemny motyw sceniczny). Stałe dolne elementy (dolny pasek zakładek `PageTabBar`, boczny pasek liter Śpiewnika, przyciski akcji) zostają zawsze powyżej dolnego wcięcia systemowego (`SafeArea` / `MediaQuery.viewPaddingOf(context).bottom`) — systemowe 3 przyciski nawigacji (albo pasek gestów w edge-to-edge na Android 15+) nigdy ich nie zasłaniają; test: `test/android_navigation_bar_test.dart` (Android 412×915, pasek 48 px).
 - **Śpiewnik:** zwijany `AppBar`, wyszukiwarka 2-stopniowa (tytuły/alternatywy/tagi → treść) z podglądem trafionej linijki tekstu, szachownica liter i boczny pasek szybkiego przewijania ze skokiem `#` do tagów.
 - **Wiele zestawów akordów na utwór** z przypisaniem domyślnego zestawu do profili; 100% zachowanie białych znaków w czcionce `monospace`; transpozycja ma charakter wyłącznie informacyjny (nigdy nie przelicza akordów ani tonacji).
@@ -86,7 +87,7 @@ Kod generowany Drift/freezed (`.g.dart`, `.freezed.dart`) jest **za-commitowany 
 dart run build_runner build --delete-conflicting-outputs
 ```
 
-Weryfikacja (kryterium przyjęcia zmian; stan obecnego audytu: `flutter analyze` — 0 uwag, `flutter test` — **61/61** testów przechodzi):
+Weryfikacja (kryterium przyjęcia zmian; stan obecnego audytu: `flutter analyze` — 0 uwag, `flutter test` — **64/64** testów przechodzi):
 
 ```bash
 flutter analyze        # bez ostrzeżeń i błędów

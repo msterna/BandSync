@@ -1,8 +1,8 @@
 # Specyfikacja projektu: BandSync (Prompter Sceniczny i Synchronizator Zespołu)
 
-> Dokument odzwierciedla **aktualny stan wdrożenia** aplikacji (stan na 13.12.2026).
+> Dokument odzwierciedla **aktualny stan wdrożenia** aplikacji (stan na 14.12.2026).
 
-**Stan weryfikacji (audyt kodu):** `flutter analyze` — **0 uwag**; `flutter test` — **61/61 testów przechodzi**.
+**Stan weryfikacji (audyt kodu):** `flutter analyze` — **0 uwag**; `flutter test` — **64/64 testów przechodzi**.
 
 ## 1. Platformy i fundamenty technologiczne
 - **Platformy:** iOS, Android, macOS, Windows oraz **Web** (z jednej bazy kodu Flutter 3.x, Material 3, null-safe Dart).
@@ -179,6 +179,7 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 
 ### Dwukierunkowa synchronizacja bazy SQLite
 - `sync_request` / `sync_payload`: pełne snapshoty bazy (`SyncSnapshot`: utwory jako `SyncSongBundle` + **profile** + **notatki**) wymieniane dwukierunkowo — klient wysyła swój snapshot razem z `sync_request`, Master scal go i odpowiada `sync_payload`; odpowiedzi z synchronizacji innych klientów rozgłaszane do wszystkich urządzeń są scalane w tle.
+- **Zachowanie `defaultProfileIds` w synchronizacji:** każdy zestaw akordów w snapshotach niesie swoją listę `defaultProfileIds` — przypisania domyślnych zestawów do profili są odtwarzane zarówno przy scalaniu utworu o zduplikowanej treści (dodanie brakujących zestawów), jak i przy pełnym zapisie utworu, więc domyślne akordy per profil przetrwają synchronizację na każdym urządzeniu.
 - **Deduplikacja utworów po treści:** utwór przychodzący z nieznanym `UUID`, ale o tym samym **znormalizowanym tytule i tekście** (`\r\n` → `\n`, `trim()`, `toLowerCase()`, klucz z separatorem NUL) nigdy nie tworzy duplikatu w `songs` — jego dzieci (tytuły alternatywne, zestawy akordów pasujące po `key`/`capo`/`chords`, tagi) są dołączane do istniejącego utworu, a notatki muzyków są przepinane na jego `id`.
 - **Notatki** powiązane z `(songId, profileId)` — uwagi *„Gitara 1”* nie nadpisują *„Gitara 2”* ani *„Pianino”*; przy scalaniu nowsze `updatedAt` wygrywa per piosenka; muzyk zachowuje swoje notatki na każdym urządzeniu.
 - **Profile** scalane per `profileId` — nieznane profile drugiego urządzenia są wstawiane, lokalna wersja zachowuje priorytet.
