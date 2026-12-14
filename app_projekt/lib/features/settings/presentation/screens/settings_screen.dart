@@ -185,7 +185,16 @@ class SettingsScreen extends ConsumerWidget {
         centerTitle: true,
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16.0),
+        // The list scrolls full-bleed, so its bottom padding carries the
+        // system bottom inset (Android 3-button navigation bar) itself:
+        // the version footer at the end of the content always rests above
+        // the nav bar when scrolled to the bottom.
+        padding: EdgeInsets.fromLTRB(
+          16.0,
+          16.0,
+          16.0,
+          16.0 + MediaQuery.viewPaddingOf(context).bottom,
+        ),
         children: [
           Text(
             'Sieć Wi-Fi i synchronizacja zespołu',
@@ -365,6 +374,16 @@ class SettingsScreen extends ConsumerWidget {
                   onTap: () => _confirmDeleteAllSongs(context, ref),
                 ),
               ],
+            ),
+          ),
+          // Discreet version footer, centered at the very end of the list.
+          const SizedBox(height: 24.0),
+          Text(
+            'Wersja 0.1',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13.0,
+              color: colorScheme.onSurfaceVariant,
             ),
           ),
         ],
