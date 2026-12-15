@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:app_projekt/core/services/app_version_provider.dart';
 import 'package:app_projekt/features/backup/presentation/providers/backup_provider.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_role.dart';
@@ -377,15 +378,27 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
           // Discreet version footer, centered at the very end of the list.
+          // The label is read from `package_info_plus` (the `version:`
+          // entry in pubspec.yaml) via [appVersionProvider].
           const SizedBox(height: 24.0),
-          Text(
-            'Wersja 0.1.1',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 13.0,
-              color: colorScheme.onSurfaceVariant,
-            ),
-          ),
+          ref.watch(appVersionProvider).when(
+                data: (version) => Text(
+                  version,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13.0,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                // The footer is decorative, so it renders nothing while the
+                // platform lookup is in flight.
+                loading: () => const SizedBox.shrink(),
+                error: (error, stack) => const Text(
+                  'Wersja niedostępna',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13.0),
+                ),
+              ),
         ],
       ),
     );
