@@ -261,11 +261,12 @@ class _AutoSizedTitle extends ConsumerWidget {
             math.max(0.0, viewportHeight - LyricsText.autoFitSlackPx);
 
         // The measurement style MUST be the very style the text is
-        // rendered with (bold, and letterSpacing pinned to 0 so the
-        // [DefaultTextStyle] merge at render time cannot alter it) — a
-        // different weight/font underestimates the widest word and the
-        // fitted title crosses the card margins.
+        // rendered with (bold, and letterSpacing pinned to 0 with
+        // `inherit: false` so the [DefaultTextStyle] merge at render time
+        // cannot alter it) — a different weight/font underestimates the
+        // widest word and the fitted title crosses the card margins.
         TextStyle titleStyleFor(double size) => TextStyle(
+              inherit: false,
               fontSize: size,
               height: 1.35,
               letterSpacing: 0.0,
@@ -283,12 +284,19 @@ class _AutoSizedTitle extends ConsumerWidget {
                     fits: (size) {
                       final style = titleStyleFor(size);
 
+                      // Both painters pin `textScaler: TextScaler.noScaling`
+                      // — the same unscaled measure/render contract as
+                      // [LyricsText] (the AUTO render below is unscaled
+                      // too, so the iOS system Dynamic Type scaler must
+                      // never multiply the fitted size).
+                      //
                       // Every word sits on its own line, so no wrapping can
                       // happen: the natural width of the longest word must
                       // fit the available width.
                       final natural = TextPainter(
                         text: TextSpan(text: word, style: style),
                         textDirection: TextDirection.ltr,
+                        textScaler: TextScaler.noScaling,
                       )..layout(maxWidth: double.infinity);
                       if (natural.width > boxWidth) return false;
 
@@ -296,16 +304,25 @@ class _AutoSizedTitle extends ConsumerWidget {
                       final block = TextPainter(
                         text: TextSpan(text: text, style: style),
                         textDirection: TextDirection.ltr,
+                        textScaler: TextScaler.noScaling,
                       )..layout(maxWidth: double.infinity);
                       return block.height <= boxHeight;
                     },
                   ));
+
+        // Same contract as [LyricsText]: the AUTO size is fitted with the
+        // unscaled painter, so the iOS system Dynamic Type scaler must not
+        // be applied on top of it at render time. Manual modes keep the
+        // system scaler.
+        final TextScaler? textScaler =
+            fixedSize == null ? TextScaler.noScaling : null;
 
         return Center(
           child: Text(
             text,
             textAlign: TextAlign.center,
             softWrap: false,
+            textScaler: textScaler,
             style: titleStyleFor(fontSize),
           ),
         );

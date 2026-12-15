@@ -20,6 +20,12 @@ import 'package:app_projekt/features/song_viewer/presentation/providers/font_siz
 /// horizontally only as a safety net for manual font sizes: in AUTO mode
 /// the chord floor (6 px) is low enough that even a 90-glyph line fits a
 /// 393 px portrait screen, so a fitted chord sheet never scrolls.
+///
+/// Measure/render contract: the AUTO fit is computed with
+/// `TextScaler.noScaling`, and the rendered [Text] is pinned to
+/// `TextScaler.noScaling` as well — the iOS system Dynamic Type scaler
+/// must not multiply the already screen-exact size at render time (it
+/// applied only to manual font modes, where the size is a fixed choice).
 class LyricsText extends ConsumerWidget {
   final String text;
   final Color color;
@@ -163,9 +169,20 @@ class LyricsText extends ConsumerWidget {
 
         final style = _textStyle(fontSize, color: color, monospace: monospace);
 
+        // AUTO mode computed the size exactly against the card window with
+        // the UNSCALED [TextPainter], so the iOS system Dynamic Type scaler
+        // (`MediaQuery.textScalerOf`, e.g. 1.4x on an iPhone with an
+        // increased text size) must NOT be applied on top of it: a scaled
+        // render is larger than the fit and crosses the screen edges.
+        // Manual modes keep the system scaler — their size is a fixed user
+        // choice, not a fitted one.
+        final TextScaler? textScaler =
+            fixedSize == null ? TextScaler.noScaling : null;
+
         final content = Text(
           text,
           style: style,
+          textScaler: textScaler,
           textAlign: TextAlign.center,
           softWrap: !horizontal,
         );
@@ -264,19 +281,27 @@ class LyricsText extends ConsumerWidget {
   /// font) underestimates the widest line and lets chord lines overflow
   /// the card into the horizontal scroll.
   ///
-  /// [TextStyle.letterSpacing] and [TextStyle.fontWeight] are pinned
-  /// explicitly on purpose: a [Text] with `inherit: true` (the default)
-  /// MERGES its style with the enclosing [DefaultTextStyle] at render
-  /// time, so any property left `null` here would silently pick up the
-  /// theme's value (Material 3's 0.25 px letterSpacing per glyph!) while
-  /// the [TextPainter] measurement — which sees only this style — would
+  /// [TextStyle.inherit] is `false` and every layout-relevant property
+  /// (`fontSize`, `height`, `letterSpacing`, `fontWeight`, the monospace
+  /// family + fallback) is pinned explicitly on purpose: a [Text] with
+  /// `inherit: true` (the default) MERGES its style with the enclosing
+  /// [DefaultTextStyle] at render time, so any property left `null` here
+  /// — or any future theme change — would silently pick up the theme's
+  /// value (Material 3 injects 0.25 px of letterSpacing per glyph!) while
+  /// the [TextPainter] measurement, which sees only this style, would
   /// disagree with the render and let fitted lines cross the margins.
+  /// The [TextPainter] ignores `inherit`, so pinning it here keeps the
+  /// measurement and the render on the very same style. (The chord
+  /// family is identical in both: 'Menlo' + the 'Courier New' /
+  /// 'monospace' fallback, resolved the same way at measure and render
+  /// time on iOS.)
   static TextStyle _textStyle(
     double fontSize, {
     required Color color,
     required bool monospace,
   }) {
     return TextStyle(
+      inherit: false,
       fontSize: fontSize,
       height: 1.35,
       letterSpacing: 0.0,
@@ -317,10 +342,17 @@ class LyricsText extends ConsumerWidget {
     bool fits(double size) {
       final style = styleFor(size);
 
+      // Both painters pin `textScaler: TextScaler.noScaling` explicitly
+      // (it is also the constructor default, but the pin makes the
+      // measure/render contract visible in one place): the AUTO render is
+      // unscaled too, so the iOS system Dynamic Type scaler must never be
+      // applied to the fitted size in either direction of the pair.
+      //
       // Natural width of the longest single line: no wrapping, no width cap.
       final natural = TextPainter(
         text: TextSpan(text: text, style: style),
         textDirection: TextDirection.ltr,
+        textScaler: TextScaler.noScaling,
       )..layout(maxWidth: double.infinity);
       if (natural.width > maxWidth) return false;
 
@@ -330,6 +362,7 @@ class LyricsText extends ConsumerWidget {
       final block = TextPainter(
         text: TextSpan(text: text, style: style),
         textDirection: TextDirection.ltr,
+        textScaler: TextScaler.noScaling,
       )..layout(maxWidth: noWrap ? double.infinity : maxWidth);
       return block.height <= maxHeight;
     }

@@ -71,26 +71,36 @@ class PageTabBar extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
               for (var i = 0; i < pageCount; i++)
-                TextButton(
-                  onPressed: i == page
-                      ? null
-                      : () => controller.animateToPage(
-                          i,
-                          duration: const Duration(milliseconds: 250),
-                          curve: Curves.easeOut,
+                // Each tab can shrink: with an increased iOS system text
+                // size (Dynamic Type) the fixed 14 px labels grow and would
+                // overflow the row. The Flexible lets a tab yield its
+                // space, and the [FittedBox] then scales the label down to
+                // fit (instead of the row spilling off the screen edge).
+                Flexible(
+                  child: TextButton(
+                    onPressed: i == page
+                        ? null
+                        : () => controller.animateToPage(
+                            i,
+                            duration: const Duration(milliseconds: 250),
+                            curve: Curves.easeOut,
+                          ),
+                    style: TextButton.styleFrom(
+                      foregroundColor: i == page
+                          ? const Color(0xFFFFB74D)
+                          : const Color(0xFFB0B0B0),
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        i < labels.length ? labels[i] : '${i + 1}',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: i == page
+                              ? FontWeight.bold
+                              : FontWeight.normal,
                         ),
-                  style: TextButton.styleFrom(
-                    foregroundColor: i == page
-                        ? const Color(0xFFFFB74D)
-                        : const Color(0xFFB0B0B0),
-                  ),
-                  child: Text(
-                    i < labels.length ? labels[i] : '${i + 1}',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: i == page
-                          ? FontWeight.bold
-                          : FontWeight.normal,
+                      ),
                     ),
                   ),
                 ),

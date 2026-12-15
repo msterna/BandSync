@@ -172,12 +172,14 @@ const EdgeInsets _landscapePadding =
 /// Pumps [view] (GuitaristView / InstrumentalistView) on the wide
 /// landscape iPhone viewport, wrapped in a SafeArea exactly like the real
 /// [SongViewerScreen] does for non-vocalist roles. The font mode is forced
-/// to AUTO via SharedPreferences.
+/// to AUTO via SharedPreferences. [textScaler] simulates the iOS system
+/// text size (Dynamic Type) when set.
 Future<void> _pumpLandscapeView(
   WidgetTester tester,
   AppDatabase database,
-  Widget view,
-) async {
+  Widget view, {
+  TextScaler? textScaler,
+}) async {
   tester.view.physicalSize = Size(
     _landscapeSize.width * _portraitPixelRatio,
     _landscapeSize.height * _portraitPixelRatio,
@@ -194,13 +196,17 @@ Future<void> _pumpLandscapeView(
         home: Scaffold(
           backgroundColor: const Color(0xFF0D0D0D),
           body: Builder(
-            builder: (context) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(
-                size: _landscapeSize,
-                padding: _landscapePadding,
-              ),
-              child: SafeArea(child: view),
-            ),
+            builder: (context) {
+              final data = MediaQuery.of(context);
+              return MediaQuery(
+                data: data.copyWith(
+                  size: _landscapeSize,
+                  padding: _landscapePadding,
+                  textScaler: textScaler ?? data.textScaler,
+                ),
+                child: SafeArea(child: view),
+              );
+            },
           ),
         ),
       ),
@@ -213,12 +219,14 @@ Future<void> _pumpLandscapeView(
 /// portrait iPhone viewport, wrapped in a SafeArea exactly like the real
 /// [SongViewerScreen] does for non-vocalist roles (`Scaffold` ->
 /// `SafeArea` -> cards). The font mode is forced to AUTO via
-/// SharedPreferences.
+/// SharedPreferences. [textScaler] simulates the iOS system text size
+/// (Dynamic Type) when set.
 Future<void> _pumpPortraitView(
   WidgetTester tester,
   AppDatabase database,
-  Widget view,
-) async {
+  Widget view, {
+  TextScaler? textScaler,
+}) async {
   tester.view.physicalSize = Size(
     _portraitSize.width * _portraitPixelRatio,
     _portraitSize.height * _portraitPixelRatio,
@@ -235,13 +243,17 @@ Future<void> _pumpPortraitView(
         home: Scaffold(
           backgroundColor: const Color(0xFF0D0D0D),
           body: Builder(
-            builder: (context) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(
-                size: _portraitSize,
-                padding: _portraitPadding,
-              ),
-              child: SafeArea(child: view),
-            ),
+            builder: (context) {
+              final data = MediaQuery.of(context);
+              return MediaQuery(
+                data: data.copyWith(
+                  size: _portraitSize,
+                  padding: _portraitPadding,
+                  textScaler: textScaler ?? data.textScaler,
+                ),
+                child: SafeArea(child: view),
+              );
+            },
           ),
         ),
       ),
@@ -670,6 +682,188 @@ void main() {
           renderedFontSize(tester, find.text(_veryLongChordLine));
       expect(fontSize, lessThan(10.0));
       expect(fontSize, greaterThan(6.0));
+
+      // Inside the card's 16 px margins...
+      _expectTextWithinMargins(
+        tester,
+        find.text(_veryLongChordLine),
+        16,
+        what: 'chord line',
+      );
+
+      // ...and fully to the RIGHT of the Dynamic Island safe edge: the
+      // line may not run under the 59 px island inset.
+      final renderBox =
+          tester.renderObject(find.text(_veryLongChordLine)) as RenderBox;
+      final leftEdge = renderBox.localToGlobal(Offset.zero).dx;
+      expect(
+        leftEdge,
+        greaterThanOrEqualTo(_landscapePadding.left + 16 - 0.5),
+        reason: 'chord line left edge at $leftEdge px is under the '
+            '${_landscapePadding.left} px Dynamic Island inset',
+      );
+
+      // Zero horizontal scroll extent in the fitted landscape layout.
+      expect(chordsScrollView(tester).position.maxScrollExtent, 0);
+
+      await database.close();
+    });
+  });
+
+  group('AUTO font fit with the iOS system text size increased (1.4x)', () {
+    // Regression for the real-iPhone overflow: a [Text] without an
+    // explicit `textScaler` picks up `MediaQuery.textScalerOf(context)` —
+    // the iOS system Dynamic Type scaler — at render time, while the AUTO
+    // [TextPainter] fit was computed unscaled. On an iPhone with an
+    // increased text size (1.4x) the fitted chords / continuous lyrics
+    // were rendered 40% larger than the fit and crossed the screen
+    // edges. In AUTO mode the rendered text is now pinned to
+    // `TextScaler.noScaling`, so the fitted size survives the system
+    // setting unchanged in both orientations.
+
+    /// The horizontal scroll view inside the chords card's LyricsText
+    /// (the [Scrollable] built by the [SingleChildScrollView]).
+    ScrollableState chordsScrollView(WidgetTester tester) {
+      return tester.state<ScrollableState>(
+        find.descendant(
+          of: find.byType(LyricsText),
+          matching: find.byType(Scrollable),
+        ),
+      );
+    }
+
+    testWidgets(
+        'GuitaristView portrait: 59-glyph chord line still fits 100% inside '
+        'the 16 px margins, unscaled', (tester) async {
+      final database = AppDatabase(NativeDatabase.memory());
+      final profile = _profile('Gitara');
+      await _pumpPortraitView(
+        tester,
+        database,
+        GuitaristView(
+          song: _portraitSong(),
+          chordSets: [
+            ChordSetModel(
+              songId: 'song-1',
+              key: 'Am',
+              capo: 2,
+              chords: _portraitFitChordLine,
+              isDefault: true,
+              defaultProfileIds: [profile.profileId],
+            ),
+          ],
+          activeProfile: profile,
+        ),
+        textScaler: const TextScaler.linear(1.4),
+      );
+
+      // The fitted size is the same unscaled fit as without Dynamic Type
+      // (359 / 59 = 6.08 px) — the 1.4x system scaler must not have grown
+      // the render on top of the fit. (Tolerance: the AUTO binary search
+      // converges from below, within (96 - 6) / 2^12 ≈ 0.022 px of the
+      // exact boundary.)
+      final text = tester.widget<Text>(find.text(_portraitFitChordLine));
+      expect(text.style!.fontSize, closeTo(359 / 59, 0.03));
+
+      // ...and the rendered text is pinned to the unscaled scaler (the
+      // direct contract this group guards).
+      expect(text.textScaler, TextScaler.noScaling);
+
+      // The line WITH ITS 16 px margins on both sides fits 100% on the
+      // 393 px screen...
+      _expectTextWithinMargins(
+        tester,
+        find.text(_portraitFitChordLine),
+        16,
+        what: 'chord line',
+      );
+
+      // ...and the horizontal safety net stays at zero extent.
+      expect(chordsScrollView(tester).position.maxScrollExtent, 0);
+
+      await database.close();
+    });
+
+    testWidgets(
+        'GuitaristView portrait: continuous lyrics stay inside the 20 px '
+        'margins', (tester) async {
+      final database = AppDatabase(NativeDatabase.memory());
+      final profile = _profile('Gitara');
+      await _pumpPortraitView(
+        tester,
+        database,
+        GuitaristView(
+          song: _portraitSong(),
+          chordSets: [
+            ChordSetModel(
+              songId: 'song-1',
+              key: 'Am',
+              capo: 2,
+              chords: _portraitChordLine,
+              isDefault: true,
+              defaultProfileIds: [profile.profileId],
+            ),
+          ],
+          activeProfile: profile,
+        ),
+        textScaler: const TextScaler.linear(1.4),
+      );
+
+      // Drag from the chords card (page 1) to the continuous lyrics card
+      // (page 0).
+      await tester
+          .drag(find.byType(DraggablePageView), const Offset(600, 0))
+          .then((_) => tester.pumpAndSettle());
+
+      final text =
+          tester.widget<Text>(find.text('Długi wiersz do śpiewania\n\n'
+              'Kolejny długi wiersz tu'));
+      expect(text.textScaler, TextScaler.noScaling);
+
+      // The fitted lyrics keep the full 20 px widget padding on both
+      // sides — no character crosses the safe width.
+      _expectTextWithinMargins(
+        tester,
+        find.text('Długi wiersz do śpiewania\n\nKolejny długi wiersz tu'),
+        20,
+        what: 'continuous lyrics',
+      );
+
+      await database.close();
+    });
+
+    testWidgets(
+        'GuitaristView landscape: 85-glyph chord line stays in the safe '
+        'rect with zero horizontal scroll', (tester) async {
+      final database = AppDatabase(NativeDatabase.memory());
+      final profile = _profile('Gitara');
+      await _pumpLandscapeView(
+        tester,
+        database,
+        GuitaristView(
+          song: _portraitSong(),
+          chordSets: [
+            ChordSetModel(
+              songId: 'song-1',
+              key: 'Am',
+              capo: 2,
+              chords: _veryLongChordLine,
+              isDefault: true,
+              defaultProfileIds: [profile.profileId],
+            ),
+          ],
+          activeProfile: profile,
+        ),
+        textScaler: const TextScaler.linear(1.4),
+      );
+
+      final text = tester.widget<Text>(find.text(_veryLongChordLine));
+      expect(text.textScaler, TextScaler.noScaling);
+      // The fitted size is the unscaled 739 / 85 = 8.69 px — not the
+      // 12.2 px a 1.4x-scaled measurement would have produced. (Tolerance
+      // as in the portrait test: binary search converges from below,
+      // within ≈ 0.022 px of the exact boundary.)
+      expect(text.style!.fontSize, closeTo(739 / 85, 0.03));
 
       // Inside the card's 16 px margins...
       _expectTextWithinMargins(
