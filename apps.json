@@ -14,6 +14,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.1.6",
+          "buildVersion": "7",
+          "date": "2026-12-15T23:24:05+01:00",
+          "localizedDescription": "• Wersja przygotowana do dystrybucji do AltStore",
+          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.6/BandSync.ipa",
+          "size": 19755234
+        },
+        {
           "version": "0.1.1",
           "buildVersion": "2",
           "date": "2026-12-15T20:00:00+01:00",
