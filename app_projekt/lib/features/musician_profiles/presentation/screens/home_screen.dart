@@ -8,12 +8,12 @@ import 'package:app_projekt/features/network/presentation/providers/network_prov
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
 import 'package:app_projekt/features/songs/presentation/screens/songbook_screen.dart';
 
-/// Main app screen: hosts the [SongbookScreen] and shows the network badge,
-/// the `+` (new song) and Settings actions on the left side of the app bar.
+/// Main app screen: hosts the [SongbookScreen] and shows the Settings,
+/// `+` (new song) and network badge actions on the left side of the app bar.
 /// The settings screen gathers profile management, font-size preferences,
 /// presentation import and database maintenance.
 ///
-/// The top app bar (network badge, `+` and Settings on the left, profile
+/// The top app bar (Settings, `+` and network badge on the left, profile
 /// title in the center) can be collapsed with the discreet eye icon — the
 /// only action on the right — freeing the vertical space for the songbook.
 /// The songbook itself always starts at the very top of the safe area, so
@@ -42,9 +42,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   /// Travel distance (px) of the downward drag that re-opens the app bar.
   static const double _pullThreshold = 48.0;
 
-  /// Width reserved for the leading actions row: the network badge (up to
-  /// ~113 px with the widest "Master (n)" label) plus the `+` and Settings
-  /// icon buttons (48 px each). AppBar clamps `leading` to this width, so
+  /// Width reserved for the leading actions row: the Settings and `+` icon
+  /// buttons (48 px each) plus the network badge (up to ~113 px with the
+  /// widest "Master (n)" label). AppBar clamps `leading` to this width, so
   /// it must fit the whole row or the rightmost icon gets clipped.
   static const double _leadingActionsWidth = 216.0;
 
@@ -125,9 +125,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  /// The collapsible top app bar: the network badge, `+` and Settings on the
-  /// left, the profile title in the center and the hide (eye) action alone
-  /// on the right.
+  /// The collapsible top app bar: Settings, `+` and the network badge on
+  /// the left, the profile title in the center and the hide (eye) action
+  /// alone on the right.
   Widget _buildAppBar(AsyncValue<MusicianProfileEntity?> profileAsync) {
     return AppBar(
       centerTitle: true,
@@ -137,14 +137,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       leading: const Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Discreet network badge: green while hosting ("Master (n)") or
-          // connected to a master; tapping opens the network screen.
-          _NetworkBadgeAction(),
-          // Create a new song from scratch; the editor opens on '/song/new'.
-          _NewSongAction(),
           // Profile switching, font size, import and song deletion all live
           // in the settings screen now.
           _SettingsAction(),
+          // Create a new song from scratch; the editor opens on '/song/new'.
+          _NewSongAction(),
+          // Discreet network badge: green while hosting ("Master (n)") or
+          // connected to a master; tapping opens the network screen.
+          _NetworkBadgeAction(),
         ],
       ),
       title: profileAsync.when(
