@@ -121,3 +121,7 @@ Podmiana ikony na docelowe logo:
    ```
 
 Polecenie nadpisuje ikony w `android/app/src/main/res/` (mipmap-\*), `ios/Runner/Assets.xcassets/AppIcon.appiconset/`, `macos/Runner/Assets.xcassets/AppIcon.appiconset/` oraz `web/icons/` + `web/favicon.png`.
+
+## Licencja
+
+Projekt jest udostępniany na licencji **GNU General Public License v3.0 (GPL-3.0)** — pełny tekst licencji znajduje się w pliku [LICENSE](LICENSE).
