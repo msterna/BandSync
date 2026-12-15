@@ -109,7 +109,7 @@ void main() {
     // mocked values as `Wersja 0.1.1 (2)`.
     PackageInfo.setMockInitialValues(
       appName: 'BandSync',
-      packageName: 'pl.bandsync.app',
+      packageName: 'io.github.msterna.bandsync',
       version: '0.1.1',
       buildNumber: '2',
       // Required since package_info_plus 10.x; irrelevant to the label.
@@ -195,7 +195,7 @@ void main() {
         () async {
       PackageInfo.setMockInitialValues(
         appName: 'BandSync',
-        packageName: 'pl.bandsync.app',
+        packageName: 'io.github.msterna.bandsync',
         version: '0.1.1',
         buildNumber: '',
         buildSignature: '',

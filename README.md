@@ -99,7 +99,7 @@ Wymagany Flutter 3.x (Dart ^3.14); do pracy sieciowej urządzenia muszą znajdow
 
 ### Android
 
-- Nazwa aplikacji: **BandSync**; identyfikator pakietu: **`pl.bandsync.app`** (`namespace` / `applicationId` w `app_projekt/android/app/build.gradle.kts`).
+- Nazwa aplikacji: **BandSync**; identyfikator pakietu: **`io.github.msterna.bandsync`** (`namespace` / `applicationId` w `app_projekt/android/app/build.gradle.kts`; ten sam Bundle ID na iOS i macOS).
 - Uprawnienia w `app_projekt/android/app/src/main/AndroidManifest.xml` (main, nie tylko debug): `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` (mDNS/`bonsoir`), `NEARBY_WIFI_DEVICES` z `neverForLocation` (Android 13+, bez GPS) i `WAKE_LOCK` (wakelock sceniczny).
 - Import plików (`.pptx` / `.ppsx` / `.zip` / `.json`) działa przez `file_picker` na SAF — **bez** starszych uprawnień do pamięci na Androidzie 10–15.
 - Tryb poziomy: `windowLayoutInDisplayCutoutMode=shortEdges` (wycięcie kamery obsługiwane przez `SafeArea`), paski systemowe w kolorze `#0D0D0D`.
