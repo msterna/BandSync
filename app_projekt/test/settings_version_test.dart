@@ -1,6 +1,6 @@
 // Settings screen version footer tests:
 //
-//  * the discreet, centered `Wersja 0.1` line is displayed at the very end
+//  * the discreet, centered `Wersja 0.1.1` line is displayed at the very end
 //    of the settings list,
 //  * on an Android phone with the classic 3-button navigation bar (48 px
 //    bottom inset) the version line still rests above the nav bar when the
@@ -101,7 +101,7 @@ void main() {
 
   group('SettingsScreen version footer', () {
     testWidgets(
-      'shows the centered "Wersja 0.1" line at the end of the list',
+      'shows the centered "Wersja 0.1.1" line at the end of the list',
       (tester) async {
         final database = AppDatabase(NativeDatabase.memory());
         await _pumpSettings(tester, database: database);
@@ -112,19 +112,19 @@ void main() {
         // footer.
         await tester
             .dragUntilVisible(
-              find.text('Wersja 0.1'),
+              find.text('Wersja 0.1.1'),
               find.byType(ListView),
               const Offset(0, -300),
             );
         await tester.pumpAndSettle();
 
-        final text = tester.widget<Text>(find.text('Wersja 0.1'));
-        expect(text.data, 'Wersja 0.1');
+        final text = tester.widget<Text>(find.text('Wersja 0.1.1'));
+        expect(text.data, 'Wersja 0.1.1');
         expect(text.textAlign, TextAlign.center);
 
         // The footer uses a muted color from the active theme, not the
         // primary text color.
-        final colorScheme = Theme.of(tester.element(find.text('Wersja 0.1')))
+        final colorScheme = Theme.of(tester.element(find.text('Wersja 0.1.1')))
             .colorScheme;
         expect(
           text.style?.color,
@@ -145,7 +145,7 @@ void main() {
         // Reveal the version footer at the bottom of the list.
         await tester
             .dragUntilVisible(
-              find.text('Wersja 0.1'),
+              find.text('Wersja 0.1.1'),
               find.byType(ListView),
               const Offset(0, -300),
             );
@@ -154,7 +154,7 @@ void main() {
         // The render box of the version line (element.renderObject walks
         // up to the owning RenderParagraph, whatever the fork's Text
         // widget tree looks like).
-        final renderBox = tester.renderObject(find.text('Wersja 0.1'))
+        final renderBox = tester.renderObject(find.text('Wersja 0.1.1'))
             as RenderBox;
         final bottomEdge =
             renderBox.localToGlobal(Offset.zero).dy + renderBox.size.height;

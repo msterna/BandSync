@@ -379,7 +379,7 @@ class SettingsScreen extends ConsumerWidget {
           // Discreet version footer, centered at the very end of the list.
           const SizedBox(height: 24.0),
           Text(
-            'Wersja 0.1',
+            'Wersja 0.1.1',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 13.0,
