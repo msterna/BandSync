@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
@@ -50,17 +49,11 @@ class SongViewerScreen extends ConsumerStatefulWidget {
 }
 
 class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
-  bool _wakelockEnabled = false;
   String? _lastPublishedLiveSongId;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || _wakelockEnabled) return;
-      _wakelockEnabled = true;
-      await WakelockPlus.enable();
-    });
     // Publishing modifies the master provider, which Riverpod rejects
     // ("Tried to modify a provider while the widget tree was building") when
     // triggered synchronously from initState; defer it to a post-frame
@@ -78,14 +71,6 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
     if (_lastPublishedLiveSongId == widget.songId) return;
     _lastPublishedLiveSongId = widget.songId;
     ref.read(masterServerProvider.notifier).publishLiveSong(widget.songId);
-  }
-
-  @override
-  void dispose() {
-    if (_wakelockEnabled) {
-      WakelockPlus.disable();
-    }
-    super.dispose();
   }
 
   @override

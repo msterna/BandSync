@@ -33,6 +33,19 @@ final stageEditLockProvider =
       StageEditLockNotifier.new,
     );
 
+/// Global screen wake-lock ("Podtrzymuj włączony ekran"): while on, the
+/// app keeps the screen on (wakelock_plus) in every view — the songbook
+/// and the stage views alike. Defaults to `true` so a live set never
+/// loses the screen; the actual `WakelockPlus` calls are applied by the
+/// `WakeLockManager` widget at the app root (see `main.dart`).
+class KeepScreenOnNotifier extends BoolPrefNotifier {
+  KeepScreenOnNotifier() : super('keep_screen_on', defaultValue: true);
+}
+
+final keepScreenOnProvider = AsyncNotifierProvider<KeepScreenOnNotifier, bool>(
+  KeepScreenOnNotifier.new,
+);
+
 /// Base class for song-view interface flags scoped to the active musician
 /// profile. The SharedPreferences key is built from the profile id
 /// (`profile_<prefName>_<profileId>`), so changing a setting for one

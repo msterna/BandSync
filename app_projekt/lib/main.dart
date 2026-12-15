@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 import 'package:app_projekt/features/song_viewer/presentation/providers/live_follow_provider.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
@@ -13,11 +14,16 @@ import 'package:app_projekt/features/import/presentation/screens/import_presenta
 import 'package:app_projekt/features/network/presentation/screens/network_session_screen.dart';
 import 'package:app_projekt/features/network/presentation/screens/sync_conflict_diff_screen.dart';
 import 'package:app_projekt/features/network/presentation/widgets/profile_merge_dialog_host.dart';
+import 'package:app_projekt/features/settings/data/providers/settings_providers.dart';
 import 'package:app_projekt/features/settings/presentation/screens/settings_screen.dart';
 import 'package:app_projekt/features/song_editor/presentation/screens/song_editor_screen.dart';
 
 void main() {
-  runApp(const ProviderScope(child: MyApp()));
+  runApp(
+    const ProviderScope(
+      child: WakeLockManager(child: MyApp()),
+    ),
+  );
 }
 
 class MyApp extends ConsumerStatefulWidget {
@@ -249,6 +255,79 @@ class _MyAppState extends ConsumerState<MyApp> {
     if (status.authorizedClientCount > previousAuthorized) {
       ref.read(masterServerProvider.notifier).broadcastCurrentLiveState();
     }
+  }
+}
+
+/// App-wide screen wake-lock manager (see [keepScreenOnProvider]).
+///
+/// While the "Podtrzymuj włączony ekran" setting is on (the default), the
+/// screen stays on in every view — the songbook and the stage views alike.
+/// `WakelockPlus.toggle` is (re)applied:
+///
+///  * when the setting is first loaded from SharedPreferences,
+///  * every time the setting switches,
+///  * after every `AppLifecycleState.resumed`, so returning from the
+///    background never loses the lock.
+///
+/// Previously the lock lived in [SongViewerScreen] only: it was enabled in
+/// `initState` and disabled in `dispose`, so leaving the song (back to the
+/// songbook) switched the screen saver back on. The lock now belongs to the
+/// app root, and views no longer touch `WakelockPlus` at all.
+///
+/// The `WakelockPlus` calls talk to a platform channel that does not exist
+/// in widget tests or on web, so every call is awaited inside a
+/// try/catch: a missing channel never surfaces as an error.
+class WakeLockManager extends ConsumerStatefulWidget {
+  const WakeLockManager({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<WakeLockManager> createState() => _WakeLockManagerState();
+}
+
+class _WakeLockManagerState extends ConsumerState<WakeLockManager>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Applies the wake-lock according to [keepOn]. Never throws: a missing
+  /// platform channel (widget tests, web) is swallowed.
+  Future<void> apply(bool keepOn) async {
+    try {
+      await WakelockPlus.toggle(enable: keepOn);
+    } catch (_) {
+      // No platform channel available: the app keeps working without
+      // the lock.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Fires when the setting first resolves from SharedPreferences and on
+    // every switch after that.
+    ref.listen(keepScreenOnProvider, (previous, next) {
+      if (next case AsyncData(value: final value)) {
+        unawaited(apply(value));
+      }
+    });
+    return widget.child;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    final value = ref.read(keepScreenOnProvider).value;
+    if (value != null) unawaited(apply(value));
   }
 }
 

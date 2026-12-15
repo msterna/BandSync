@@ -249,8 +249,25 @@ class SettingsScreen extends ConsumerWidget {
           const SizedBox(height: 8.0),
           Card(
             margin: EdgeInsets.zero,
-            child: _FontSizeSettingsTile(
-              modeAsync: ref.watch(songFontSizeModeProvider),
+            child: Column(
+              children: [
+                _FontSizeSettingsTile(
+                  modeAsync: ref.watch(songFontSizeModeProvider),
+                ),
+                const Divider(height: 1.0),
+                SwitchListTile(
+                  title: const Text('Podtrzymuj włączony ekran'),
+                  subtitle: const Text(
+                    'Zapobiega automatycznemu blokowaniu ekranu podczas '
+                    'działania aplikacji',
+                  ),
+                  value: ref.watch(keepScreenOnProvider).value ?? true,
+                  onChanged: (value) => ref
+                      .read(keepScreenOnProvider.notifier)
+                      .setValue(value),
+                  activeThumbColor: const Color(0xFFFFB74D),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 24.0),
