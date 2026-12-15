@@ -21,6 +21,12 @@ import 'package:app_projekt/features/song_viewer/presentation/widgets/lyrics_tex
 ///
 /// Zones (blackout): the screen splits into two equal halves — the left one
 /// goes back to the songbook, the right one restores the current song.
+///
+/// A fast horizontal swipe over the slide performs the same navigation as
+/// the middle zones: a left swipe goes to the next slide, a right swipe
+/// goes back (same haptics and master-side live sync). While the blackout
+/// is on the two tap halves keep their plain behavior — no slide swiping
+/// in the background.
 class VocalistSlidesView extends ConsumerStatefulWidget {
   final List<String> slides;
 
@@ -42,6 +48,11 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
   /// (the middle band gets the remaining half).
   static const int _bandFlex = 1;
   static const int _middleFlex = 2;
+
+  /// Minimum absolute horizontal release speed (logical px/s) that counts
+  /// as a slide swipe; slower releases (finger micro-jitters while tapping
+  /// a touch zone) must not switch slides.
+  static const double _swipeVelocityThreshold = 200;
 
   int _currentSlideIndex = 0;
   bool _isBlackout = false;
@@ -68,6 +79,18 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
       setState(() => _currentSlideIndex++);
       _publishSlideIfMaster(_currentSlideIndex);
       HapticFeedback.selectionClick();
+    }
+  }
+
+  /// Slide swiping on the five-zone song view: a fast left swipe advances
+  /// to the next slide, a fast right swipe goes back — the same navigation,
+  /// haptics and master-side live sync as tapping the middle touch zones.
+  void _onSlideSwipeEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    if (velocity < -_swipeVelocityThreshold) {
+      _nextSlide();
+    } else if (velocity > _swipeVelocityThreshold) {
+      _previousSlide();
     }
   }
 
@@ -142,7 +165,8 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
     // The bottom band (blackout zone) takes a quarter of the screen: AUTO
     // mode keeps the lyrics clear of it via the reserved bottom space.
     final screenHeight = MediaQuery.sizeOf(context).height;
-    final bottomReserve = screenHeight * (_bandFlex / (_bandFlex + _middleFlex + _bandFlex));
+    final bottomReserve =
+        screenHeight * (_bandFlex / (_bandFlex + _middleFlex + _bandFlex));
 
     return ColoredBox(
       color: const Color(0xFF0D0D0D),
@@ -181,10 +205,7 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
           ],
 
           // Touch zones: five bands in the song view, two halves in blackout.
-          if (_isBlackout)
-            _buildBlackoutZones()
-          else
-            _buildTouchZones(),
+          if (_isBlackout) _buildBlackoutZones() else _buildTouchZones(),
 
           // Font-size menu on top of everything so it stays tappable.
           if (!_isBlackout) _buildFontMenu(),
@@ -196,67 +217,76 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
   /// Five touch zones in vertical proportions 1/4 | 1/2 | 1/4. The Column
   /// re-lays out on every window resize, so the zones always track the
   /// current screen size.
+  ///
+  /// The overlay also listens for a horizontal slide swipe. Quick taps and
+  /// long presses still resolve in the inner zone detectors first (they win
+  /// the gesture arena before a horizontal drag can be accepted), so the
+  /// five zones keep working exactly as before.
   Widget _buildTouchZones() {
-    return Column(
-      children: [
-        // Top band (1/4): left half goes back to the songbook, right half
-        // jumps to slide 1.
-        Expanded(
-          flex: _bandFlex,
-          child: Row(
-            children: [
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _goToSongbook,
-                  child: const SizedBox.expand(),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onHorizontalDragEnd: _onSlideSwipeEnd,
+      child: Column(
+        children: [
+          // Top band (1/4): left half goes back to the songbook, right half
+          // jumps to slide 1.
+          Expanded(
+            flex: _bandFlex,
+            child: Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _goToSongbook,
+                    child: const SizedBox.expand(),
+                  ),
                 ),
-              ),
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _goToFirstSlide,
-                  child: const SizedBox.expand(),
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _goToFirstSlide,
+                    child: const SizedBox.expand(),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        // Middle band (1/2): previous/next slide; long press opens the
-        // editor (respecting the stage-edit lock).
-        Expanded(
-          flex: _middleFlex,
-          child: Row(
-            children: [
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _previousSlide,
-                  onLongPress: _openEditor,
-                  child: const SizedBox.expand(),
+          // Middle band (1/2): previous/next slide; long press opens the
+          // editor (respecting the stage-edit lock).
+          Expanded(
+            flex: _middleFlex,
+            child: Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _previousSlide,
+                    onLongPress: _openEditor,
+                    child: const SizedBox.expand(),
+                  ),
                 ),
-              ),
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _nextSlide,
-                  onLongPress: _openEditor,
-                  child: const SizedBox.expand(),
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _nextSlide,
+                    onLongPress: _openEditor,
+                    child: const SizedBox.expand(),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        // Bottom band (1/4, full width): enable the black screen.
-        Expanded(
-          flex: _bandFlex,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: _enableBlackout,
-            child: const SizedBox.expand(),
+          // Bottom band (1/4, full width): enable the black screen.
+          Expanded(
+            flex: _bandFlex,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _enableBlackout,
+              child: const SizedBox.expand(),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
