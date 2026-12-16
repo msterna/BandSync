@@ -124,7 +124,7 @@ class _DrummerViewState extends ConsumerState<DrummerView> {
 /// The middle card: big BPM/time-signature readout, a beat lamp blinking in tempo
 /// (first beat of the measure highlighted), START/STOP button, quick
 /// tempo buttons and the auto-start switch.
-class _MetronomeCard extends ConsumerWidget {
+class _MetronomeCard extends ConsumerStatefulWidget {
   final SongModel song;
   final bool autoStartEnabled;
   final bool autoStartLoaded;
@@ -138,12 +138,27 @@ class _MetronomeCard extends ConsumerWidget {
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(metronomeProvider(song.id));
-    final notifier = ref.read(metronomeProvider(song.id).notifier);
+  ConsumerState<_MetronomeCard> createState() => _MetronomeCardState();
+}
+
+class _MetronomeCardState extends ConsumerState<_MetronomeCard>
+    with AutomaticKeepAliveClientMixin {
+  /// Keeps this card — and therefore the per-song [metronomeProvider] it
+  /// watches — alive while the PageView shows another page. Without this,
+  /// swiping away disposes the card, drops the provider's last listener and
+  /// resets the tempo / running state to defaults on return.
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context); // required by AutomaticKeepAliveClientMixin.
+    final state = ref.watch(metronomeProvider(widget.song.id));
+    final notifier = ref.read(metronomeProvider(widget.song.id).notifier);
 
     // Measure length from the time signature (first group before '/').
-    final match = RegExp(r'(\d+)\s*/\s*(\d+)').firstMatch(song.timeSignature);
+    final match = RegExp(r'(\d+)\s*/\s*(\d+)')
+        .firstMatch(widget.song.timeSignature);
     final beatsPerMeasure = int.tryParse(match?.group(1) ?? '') ?? 4;
 
     return SingleChildScrollView(
@@ -176,14 +191,14 @@ class _MetronomeCard extends ConsumerWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            song.timeSignature,
+            widget.song.timeSignature,
             style: const TextStyle(
               color: Color(0xFFFFB74D),
               fontSize: 28,
               fontWeight: FontWeight.bold,
             ),
           ),
-          if (song.bpm == null)
+          if (widget.song.bpm == null)
             const Padding(
               padding: EdgeInsets.only(top: 4),
               child: Text(
@@ -242,7 +257,7 @@ class _MetronomeCard extends ConsumerWidget {
             width: double.infinity,
             height: 72,
             child: FilledButton(
-              onPressed: () => notifier.toggle(song.timeSignature),
+              onPressed: () => notifier.toggle(widget.song.timeSignature),
               style: FilledButton.styleFrom(
                 backgroundColor: state.isRunning
                     ? const Color(0xFFC62828)
@@ -268,7 +283,7 @@ class _MetronomeCard extends ConsumerWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                   child: OutlinedButton(
                     onPressed: () =>
-                        notifier.adjustBpm(song.timeSignature, delta),
+                        notifier.adjustBpm(widget.song.timeSignature, delta),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: const Color(0xFFEDEDED),
                       side: const BorderSide(color: Color(0xFF4E4E4E)),
@@ -296,8 +311,8 @@ class _MetronomeCard extends ConsumerWidget {
               'Zapamiętane osobno dla tego utworu',
               style: TextStyle(fontSize: 12, color: Color(0xFFB0B0B0)),
             ),
-            value: autoStartEnabled,
-            onChanged: autoStartLoaded ? onAutoStartChanged : null,
+            value: widget.autoStartEnabled,
+            onChanged: widget.autoStartLoaded ? widget.onAutoStartChanged : null,
             activeThumbColor: const Color(0xFFFFB74D),
             contentPadding: EdgeInsets.zero,
           ),
