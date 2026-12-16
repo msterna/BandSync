@@ -1,4 +1,3 @@
-cat << 'EOF' > apps.json
 {
   "name": "BandSync Repo",
   "identifier": "io.github.msterna.bandsync.source",
@@ -42,4 +41,3 @@ cat << 'EOF' > apps.json
     }
   ]
 }
-EOF
