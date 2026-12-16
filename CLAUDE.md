@@ -1,5 +1,11 @@
 # Zasady projektu Flutter
 
+## Lokalizacja projektu Flutter (WAŻNE)
+- Cały kod aplikacji Flutter (`pubspec.yaml`, `lib/`, `test/`, `android/`, `ios/`, `macos/`, `web/`) znajduje się w podkatalogu **`app_projekt/`** (a nie w katalogu głównym repozytorium).
+- Wszystkie polecenia `flutter ...` oraz `dart ...` uruchamiaj wyłącznie wewnątrz `app_projekt/` (np. `cd app_projekt && flutter analyze && flutter test`).
+- W katalogu głównym repozytorium znajdują się wyłącznie dokumentacja (`CLAUDE.md`, `README.md`, `SPECYFIKACJA.md`), licencja (`LICENSE`), źródło AltStore (`apps.json`) oraz skrypt wydaniowy (`release.sh`).
+- Aktualny stan (16.12.2026): wersja aplikacji 0.1.6 (build 8); `flutter analyze` bez uwag, testy 64/64 zielone (audyt 14.12.2026).
+
 ## Stos technologiczny i architektura
 - Używaj nowoczesnego Fluttera 3.x (Material 3) oraz null-safe Dart.
 - Stosuj architekturę opartą na funkcjach (feature-first: `lib/features/<nazwa>/data`, `domain`, `presentation`).
@@ -22,6 +28,7 @@
 - Czcionka `AUTO`: skalowanie 2D (szerokość i wysokość) z dolnymi progami — **6 px dla akordów** (karta akordów nigdy nie przewija się poziomo) i **14 px dla tekstu ciągłego**; pomiar `TextPainter` musi używać identycznego stylu co render (sztywne `letterSpacing`, monospace dla akordów), a w poziomie mierzy wewnątrz `SafeArea` (nigdy pełny `MediaQuery.size` sprzed `SafeArea`).
 - Tryb poziomy (Dynamic Island/wycięcie): cała zawartość widoków scenicznych obejmuje `SafeArea` (margines lewy/prawy i dolny); wyjątek — siatka stref dotyku Wokalu pokrywa cały ekran.
 - Android: nazwa aplikacji `BandSync`, pakiet `io.github.msterna.bandsync`; uprawnienia mDNS/Wi-Fi (`CHANGE_WIFI_MULTICAST_STATE`, `NEARBY_WIFI_DEVICES` z `neverForLocation`) w manifeście `main`; `windowLayoutInDisplayCutoutMode=shortEdges`; stałe dolne elementy zostają powyżej `MediaQuery.viewPaddingOf(context).bottom` (pilnuje `test/android_navigation_bar_test.dart`).
+- Wersja aplikacji jest pobierana dynamicznie z `pubspec.yaml` przez `package_info_plus` (`appVersionProvider`) — nie hardkoduj numeru wersji w kodzie; podbijanie wersji i budowanie paczek odbywa się przez `./release.sh` (katalog główny repozytorium).
 - Synchronizacja Wi-Fi: `auth_request` z `requestId` koreluje z `auth_response` (serwer nie wysyła bezpowiązanego `password_required`); po autoryzacji Master zawsze wysyła wyrok `profile_match`/`profile_match_clear`, a pierwsza synchronizacja klienta na niego czeka; dialog łączenia duplikatu profilu jest globalny (`ProfileMergeDialogHost`); snapshoty synchronizacji zachowują `defaultProfileIds` zestawów akordów.
 - Interfejs musi pozostawać w pełni po polsku — brak znaków cyrylicy (pilnuje tego `test/localization_audit_test.dart`); nowe łańcuchy UI zawsze po polsku.
 
