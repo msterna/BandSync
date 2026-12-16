@@ -1,7 +1,8 @@
+cat << 'EOF' > apps.json
 {
   "name": "BandSync Repo",
   "identifier": "io.github.msterna.bandsync.source",
-  "sourceURL": "https://raw.githubusercontent.com/msterna/BandSync/main/apps.json",
+  "sourceURL": "https://githubusercontent.com",
   "apps": [
     {
       "name": "BandSync",
@@ -9,7 +10,7 @@
       "developerName": "msterna",
       "subtitle": "Prompter sceniczny i synchronizator zespołu",
       "localizedDescription": "BandSync to prompter sceniczny i synchronizator dla zespołów muzycznych. Oferuje dedykowane układy widoków dla 6 ról (Gitara, Instrument, Perkusja, Realizator, Skrzypce, Wokal), inteligentne skalowanie tekstu AUTO 2D, śpiewnik z szybką wyszukiwarką oraz synchronizację na żywo po lokalnej sieci Wi-Fi bez internetu i chmury.",
-      "iconURL": "https://raw.githubusercontent.com/msterna/BandSync/main/app_projekt/assets/icon/app_icon.png",
+      "iconURL": "https://githubusercontent.com",
       "tintColor": "#FFB74D",
       "category": "utilities",
       "versions": [
@@ -18,9 +19,17 @@
           "buildVersion": "7",
           "date": "2026-12-15T23:24:05+01:00",
           "localizedDescription": "• Wersja przygotowana do dystrybucji do AltStore",
-          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.5/BandSync.ipa",
+          "downloadURL": "https://github.com",
           "size": 19755234
         },
+        {
+          "version": "0.1.1",
+          "buildVersion": "2",
+          "date": "2026-12-15T20:00:00+01:00",
+          "localizedDescription": "• Naprawa skalowania czcionki AUTO na iOS przy powiększonym systemowym rozmiarze tekstu (Dynamic Type)\n• Przywrócenie gestów przewijania slajdów (swipe) w widoku Wokalu\n• Nowa kolejność ikon na pasku Śpiewnika i naprawa podtrzymywania ekranu\n• Ujednolicenie identyfikatora aplikacji na io.github.msterna.bandsync",
+          "downloadURL": "https://github.com",
+          "size": 15000000
+        }
       ],
       "appPermissions": {
         "entitlements": [
@@ -33,3 +42,4 @@
     }
   ]
 }
+EOF
