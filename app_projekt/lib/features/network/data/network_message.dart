@@ -35,10 +35,44 @@ abstract final class NetworkMessageType {
   /// timeout — the client must not upload its local (potentially duplicate)
   /// profile before this verdict or a `profile_match` arrives.
   static const String profileMatchClear = 'profile_match_clear';
+
+  /// Client -> server: keep-alive probe sent periodically while the session
+  /// is active; lets both sides notice a socket the OS closed during sleep.
+  static const String ping = 'ping';
+
+  /// Server -> client: answer to [ping]; also refreshes the master's
+  /// `lastSeen` timestamp of the client.
+  static const String pong = 'pong';
 }
 
 /// mDNS service type advertised by masters and scanned by clients.
 const String bandsyncServiceType = '_bandsync._tcp';
+
+/// How long a BandSync session survives without any contact before it is
+/// considered lost: the master drops client sessions silent for longer than
+/// this, and a client whose connection broke keeps auto-reconnecting for at
+/// most this long (counted from the last contact with the master) before it
+/// gives up and reports the loss. A single threshold on both sides, so a
+/// client that wakes up inside the window can always re-authenticate with its
+/// stored token while the master still remembers the session.
+const Duration connectionGraceTimeout = Duration(minutes: 15);
+
+/// Client-side keep-alive cycle: while connected, the client sends a `ping`
+/// this often; the master answers with `pong`.
+const Duration heartbeatInterval = Duration(seconds: 15);
+
+/// Auto-reconnect retry cycle used by the client between connection attempts
+/// after an unexpected break (fixed interval, within the 2-5 s range).
+const Duration reconnectRetryInterval = Duration(seconds: 3);
+
+/// How often the master sweeps its client list for sessions silent longer
+/// than [connectionGraceTimeout].
+const Duration staleClientSweepInterval = Duration(minutes: 1);
+
+/// How long the client waits for a `pong` when verifying on wake-up that the
+/// socket survived the sleep; silence longer than this means the OS closed
+/// it, so auto-reconnect takes over.
+const Duration resumePongTimeout = Duration(seconds: 5);
 
 /// A single JSON message of the BandSync wire protocol: a [type] discriminator
 /// plus a free-form [payload] map.

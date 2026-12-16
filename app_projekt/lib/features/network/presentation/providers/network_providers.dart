@@ -51,6 +51,12 @@ class DiscoveredServer {
 enum ClientConnectionState {
   disconnected,
   connecting,
+
+  /// The connection broke unexpectedly (no manual "Rozłącz") and the client
+  /// is automatically retrying with its stored session token, up to the grace
+  /// timeout counted from the last contact with the master.
+  reconnecting,
+
   awaitingPassword,
   connected,
   error,
@@ -379,6 +385,59 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
     state = AsyncValue.data(MasterServerStatus(sessionName: _sessionName));
   }
 
+  /// Called by the app root on `AppLifecycleState.resumed`: verifies that the
+  /// server socket and the mDNS broadcast survived the sleep. When the OS
+  /// closed the listening socket, the server is re-bound on the same port
+  /// with the same password and session (issued tokens are preserved, so
+  /// clients reconnect silently with their stored token); when the mDNS
+  /// broadcast is gone, it is restarted. No user action is needed.
+  Future<void> onAppResumed() async {
+    final status = state.value;
+    if (status == null || !status.isRunning) return;
+    final port = status.port;
+    if (port == null) return;
+
+    // 1. Socket check: a TCP probe to the local port fails when the OS
+    //    closed the listening socket during sleep.
+    final alive = await _service.isSocketAlive();
+    if (!alive) {
+      try {
+        final reboundPort = await _service.rebind(port: port);
+        state = AsyncValue.data(
+          MasterServerStatus(
+            isRunning: true,
+            port: reboundPort,
+            localAddresses: status.localAddresses,
+            mdnsActive: _broadcast != null,
+            sessionName: _service.sessionName,
+            clients: _service.clients,
+          ),
+        );
+      } catch (_) {
+        // Rebinding failed (all ports busy): keep the last known status;
+        // clients will simply not find the master until it is restarted.
+      }
+    }
+
+    // 2. mDNS check: a broadcast the OS tore down is gone from our side
+    //    (null); restart it so clients can rediscover the master. A live but
+    //    stale broadcast cannot be detected reliably — clients still reach
+    //    the master through their saved IP:port.
+    if (_broadcast == null) {
+      await _startBroadcast(port);
+      state = AsyncValue.data(
+        MasterServerStatus(
+          isRunning: _service.isRunning,
+          port: _service.port,
+          localAddresses: status.localAddresses,
+          mdnsActive: _broadcast != null,
+          sessionName: _service.sessionName,
+          clients: _service.clients,
+        ),
+      );
+    }
+  }
+
   /// Pushes the master's current live song/slide to all connected clients.
   /// The master hosting the server does not follow itself, so broadcasting
   /// here is safe. Used when a new client authorizes, so it immediately
@@ -484,10 +543,44 @@ final masterServerProvider =
 /// the WebSocket connection, including password authentication and persistent
 /// session tokens.
 class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
+  /// [reconnectWindow] is how long the client keeps auto-reconnecting after
+  /// an unexpected break, counted from the last contact with the master; it
+  /// defaults to [connectionGraceTimeout] and is injectable so tests can use
+  /// short windows.
+  ClientConnectionNotifier({Duration? reconnectWindow})
+    : _reconnectWindow = reconnectWindow ?? connectionGraceTimeout;
+
   final ClientConnectionService _service = ClientConnectionService();
   BonsoirDiscovery? _discovery;
   final Map<String, DiscoveredServer> _discoveredServers = {};
   Completer<NetworkMessage>? _pendingAuth;
+
+  final Duration _reconnectWindow;
+
+  /// Set when the user explicitly chose "Rozłącz": suppresses auto-reconnect
+  /// and heartbeat for this session.
+  bool _manualDisconnect = false;
+
+  /// `true` once a connection reached an authenticated session: only then an
+  /// unexpected break is worth auto-reconnecting (a connection that never
+  /// authenticated has no session to resume).
+  bool _hasActiveSession = false;
+
+  /// Time of the last message received from the master (any type, `pong`
+  /// included); anchors the auto-reconnect deadline.
+  DateTime? _lastContactAt;
+
+  /// `true` while the auto-reconnect loop is running.
+  bool _autoReconnectActive = false;
+
+  /// Deadline of the auto-reconnect loop: last contact + [reconnectWindow].
+  DateTime? _reconnectDeadline;
+
+  Timer? _reconnectTimer;
+  Timer? _heartbeatTimer;
+
+  /// Completed when the `pong` to a wake-up verification ping arrives.
+  Completer<void>? _pendingPong;
   /// Correlation id of the `auth_request` in flight; the master echoes it in
   /// the `auth_response` so an answer to an earlier request can never
   /// complete a newer one (the master greets with an uncorrelated
@@ -515,6 +608,10 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   @override
   Future<ClientStatus> build() async {
     ref.onDispose(() async {
+      _manualDisconnect = true; // never auto-reconnect after disposal
+      _stopHeartbeat();
+      _reconnectTimer?.cancel();
+      _reconnectTimer = null;
       await stopDiscovery();
       await _service.disconnect();
       _pendingAuth?.completeError(StateError('Połączenie klienta zakończone'));
@@ -594,14 +691,26 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       case BonsoirDiscoveryServiceUpdatedEvent():
         final host = _preferredHost(service);
         if (host == null) return;
-        _discoveredServers[_serverKey(
-          service.name,
-          service.port,
-        )] = DiscoveredServer(
+        final server = DiscoveredServer(
           name: service.name,
           host: host,
           port: service.port,
         );
+        _discoveredServers[_serverKey(service.name, service.port)] = server;
+        // The master we are reconnecting to reappeared on the network: do
+        // not wait for the next retry tick, try right away.
+        if (_autoReconnectActive && _state == ClientConnectionState.reconnecting) {
+          final targetHost = _host;
+          final targetPort = _port;
+          final targetName = _serverName;
+          if (targetHost != null &&
+              targetPort == server.port &&
+              (server.host == targetHost ||
+                  (targetName != null && server.name == targetName))) {
+            _reconnectTimer?.cancel();
+            unawaitedGuarded(_attemptReconnect());
+          }
+        }
       case BonsoirDiscoveryServiceLostEvent():
         _discoveredServers.remove(_serverKey(service.name, service.port));
       default:
@@ -652,8 +761,26 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
 
   /// Connects to the master at [host]:[port]. Uses the stored session token
   /// when available; otherwise the server replies `password_required` and the
-  /// UI should call [submitPassword].
+  /// UI should call [submitPassword]. A user-initiated connect always starts
+  /// a fresh session: any in-flight auto-reconnect is cancelled.
   Future<void> connectToServer({
+    required String host,
+    required int port,
+    String? serverName,
+  }) async {
+    _manualDisconnect = false;
+    _stopAutoReconnect();
+    // A fresh user-initiated connect has no prior session to resume.
+    _hasActiveSession = false;
+    _lastContactAt = null;
+    await _prepareConnection(host: host, port: port, serverName: serverName);
+    _state = ClientConnectionState.connecting;
+    _emit();
+    await _establishAndAuthenticate();
+  }
+
+  /// Resets the per-connection fields before a (re)connect attempt.
+  Future<void> _prepareConnection({
     required String host,
     required int port,
     String? serverName,
@@ -667,9 +794,16 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     _pendingProfileMatch = null;
     final storedFollowLive = await _loadFollowLivePreference();
     _followLive = storedFollowLive ?? _followLive;
-    _state = ClientConnectionState.connecting;
-    _emit();
+  }
 
+  /// Opens the WebSocket, authenticates (stored token first) and applies the
+  /// server's answer. Shared by user-initiated connects and auto-reconnect
+  /// attempts: on failure it surfaces an error state for the former and keeps
+  /// the reconnect loop alive for the latter.
+  Future<void> _establishAndAuthenticate() async {
+    final host = _host;
+    final port = _port;
+    if (host == null || port == null) return;
     try {
       final profile = ref.read(activeMusicianProfileProvider).value;
       final storedToken = await NetworkTokenStore.getServerToken(
@@ -699,9 +833,17 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     } catch (error) {
       await _service.disconnect();
       _profileMatchVerdict = null;
-      _state = ClientConnectionState.error;
-      _errorMessage = 'Nie można połączyć się z serwerem: $error';
-      _emit();
+      if (_autoReconnectActive) {
+        // The master is still unreachable: stay in `reconnecting` and retry.
+        _state = ClientConnectionState.reconnecting;
+        _errorMessage = null;
+        _emit();
+        _scheduleReconnectAttempt(reconnectRetryInterval);
+      } else {
+        _state = ClientConnectionState.error;
+        _errorMessage = 'Nie można połączyć się z serwerem: $error';
+        _emit();
+      }
     }
   }
 
@@ -760,8 +902,13 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     if (pending != null && !pending.isCompleted) pending.complete();
   }
 
-  /// Closes the connection to the master.
+  /// Closes the connection to the master (the user's explicit "Rozłącz"):
+  /// stops the heartbeat and any auto-reconnect loop, forgets the session
+  /// token so the next connect asks for the password again.
   Future<void> disconnect() async {
+    _manualDisconnect = true;
+    _stopAutoReconnect();
+    _stopHeartbeat();
     final host = _host;
     final port = _port;
     await _service.disconnect();
@@ -772,6 +919,8 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     _host = null;
     _port = null;
     _serverName = null;
+    _hasActiveSession = false;
+    _lastContactAt = null;
     _syncState = SyncState.idle;
     _pendingProfileMatch = null;
     _releaseProfileMatchVerdict();
@@ -993,9 +1142,20 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   }
 
   void _handleServerMessage(NetworkMessage message) {
+    // Any message from the master counts as contact: it refreshes the
+    // timestamp anchoring the auto-reconnect deadline.
+    _lastContactAt = DateTime.now();
+
     switch (message.type) {
       case NetworkMessageType.authResponse:
         _handleAuthResponse(message);
+      case NetworkMessageType.pong:
+        // Answer to a wake-up verification ping (the periodic heartbeat does
+        // not wait for it — the master's reply only refreshes [lastContact]).
+        final pendingPong = _pendingPong;
+        if (pendingPong != null && !pendingPong.isCompleted) {
+          pendingPong.complete();
+        }
       case NetworkMessageType.liveSongChanged:
         final songId = message.payload['songId'] as String?;
         if (songId == null) return;
@@ -1270,6 +1430,11 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       // still in flight, and a late verdict must not be evaluated against
       // a not-yet-connected status.
       _state = ClientConnectionState.connected;
+      _hasActiveSession = true;
+      // The session is (re)established: stop the reconnect loop and start
+      // keeping it alive with periodic pings.
+      _stopAutoReconnect();
+      _startHeartbeat();
       _serverName = serverName ?? _serverName;
       _errorMessage = null;
       _emit();
@@ -1304,24 +1469,171 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     if (reason == 'invalid_password') {
       // Forget a stale token so the next attempt asks for the password.
       await NetworkTokenStore.clearServerToken(host: host, port: port);
-      _state = ClientConnectionState.awaitingPassword;
-      _errorMessage = 'Nieprawidłowe hasło sesji.';
-      _emit();
-      return;
     }
 
+    // The master is reachable but does not know this client's token (e.g. it
+    // was restarted and its session state reset): retrying with the same
+    // token can never succeed, so stop the auto-reconnect loop. The socket is
+    // open and waiting — the user can enter the session password now, which
+    // re-establishes the session as usual.
+    if (_autoReconnectActive) {
+      _stopAutoReconnect();
+    }
     _state = ClientConnectionState.awaitingPassword;
-    _errorMessage = null;
+    _errorMessage = reason == 'invalid_password' ? 'Nieprawidłowe hasło sesji.' : null;
     _emit();
   }
 
+  /// Reacts to the socket breaking (stream done/error) or a failed heartbeat
+  /// write. A manual "Rozłącz" is already handled by [disconnect]; a break of
+  /// a connection that never authenticated keeps the legacy behavior; any
+  /// other break of an active session starts auto-reconnect.
   void _handleServerDisconnect() {
-    _state = ClientConnectionState.disconnected;
-    _errorMessage = 'Utracono połączenie z serwerem.';
+    if (_manualDisconnect) return;
+    _stopHeartbeat();
+    // Idempotent: a second break event (e.g. the stream's done after a
+    // forced close) must not restart an already-running reconnect loop or
+    // reset its deadline.
+    if (_state == ClientConnectionState.reconnecting) return;
+
     _pendingProfileMatch = null;
     _releaseProfileMatchVerdict();
     _profileMatchVerdict = null;
+
+    if (!_hasActiveSession || _host == null || _port == null) {
+      _state = ClientConnectionState.disconnected;
+      _errorMessage = 'Utracono połączenie z serwerem.';
+      _emit();
+      return;
+    }
+    _startAutoReconnect();
+  }
+
+  // -- Auto-reconnect --------------------------------------------------------
+
+  /// Starts the auto-reconnect loop after an unexpected break of an active
+  /// session: retries every [reconnectRetryInterval] with the stored
+  /// endpoint, profile and session token until the grace window (last contact
+  /// + [reconnectWindow]) elapses.
+  void _startAutoReconnect() {
+    final lastContact = _lastContactAt ?? DateTime.now();
+    _reconnectDeadline = lastContact.add(_reconnectWindow);
+    _autoReconnectActive = true;
+    _state = ClientConnectionState.reconnecting;
+    _errorMessage = null;
     _emit();
+    _scheduleReconnectAttempt(reconnectRetryInterval);
+  }
+
+  void _stopAutoReconnect() {
+    _autoReconnectActive = false;
+    _reconnectDeadline = null;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+  }
+
+  void _scheduleReconnectAttempt(Duration delay) {
+    if (!_autoReconnectActive) return;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(delay, () => unawaitedGuarded(_attemptReconnect()));
+  }
+
+  /// One auto-reconnect attempt: reuses the stored endpoint and session
+  /// token (no password prompt, no profile duplication — a previously linked
+  /// profile merges silently). When the deadline has passed, gives up with a
+  /// clear message.
+  Future<void> _attemptReconnect() async {
+    if (!_autoReconnectActive || _manualDisconnect) return;
+    final deadline = _reconnectDeadline;
+    if (deadline != null && !DateTime.now().isBefore(deadline)) {
+      _giveUpAutoReconnect();
+      return;
+    }
+    final host = _host;
+    final port = _port;
+    if (host == null || port == null) {
+      _giveUpAutoReconnect();
+      return;
+    }
+    await _prepareConnection(host: host, port: port, serverName: _serverName);
+    _state = ClientConnectionState.reconnecting;
+    _emit();
+    await _establishAndAuthenticate();
+  }
+
+  /// The grace window elapsed without contact with the master: stops trying,
+  /// reports the loss in Polish and stays disconnected until the user acts.
+  void _giveUpAutoReconnect() {
+    _stopAutoReconnect();
+    _hasActiveSession = false;
+    _state = ClientConnectionState.disconnected;
+    final window = _reconnectWindow;
+    _errorMessage = window.inMinutes >= 1
+        ? 'Utracono połączenie z Masterem (brak kontaktu przez ${window.inMinutes} min).'
+        : 'Utracono połączenie z Masterem (brak kontaktu przez ${window.inSeconds} s).';
+    _emit();
+  }
+
+  // -- Heartbeat -------------------------------------------------------------
+
+  /// Starts the keep-alive cycle: while connected, a `ping` goes to the
+  /// master every [heartbeatInterval]; a failed write means the socket is
+  /// dead (e.g. closed by the OS during sleep), so auto-reconnect takes over.
+  void _startHeartbeat() {
+    _stopHeartbeat();
+    _heartbeatTimer = Timer.periodic(heartbeatInterval, (_) => _sendPing());
+  }
+
+  void _stopHeartbeat() {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+  }
+
+  void _sendPing() {
+    if (_state != ClientConnectionState.connected) return;
+    final sent = _service.send(const NetworkMessage(type: NetworkMessageType.ping));
+    if (!sent) {
+      _handleServerDisconnect();
+    }
+  }
+
+  // -- App lifecycle ---------------------------------------------------------
+
+  /// Called by the app root on `AppLifecycleState.resumed`: a live
+  /// connection is verified with a ping/pong round trip (a socket the OS
+  /// closed during sleep never answers), and an in-flight auto-reconnect is
+  /// woken up immediately instead of waiting for the next retry tick.
+  Future<void> onAppResumed() async {
+    if (_manualDisconnect) return;
+    switch (_state) {
+      case ClientConnectionState.connected:
+        await _verifyLiveConnection();
+      case ClientConnectionState.reconnecting:
+        _reconnectTimer?.cancel();
+        unawaitedGuarded(_attemptReconnect());
+      default:
+        // disconnected / connecting / awaitingPassword / error: nothing to
+        // resume (a given-up session stays disconnected until the user acts).
+    }
+  }
+
+  /// Sends a ping and waits briefly for the `pong`; silence means the socket
+  /// did not survive the sleep, so the break is handled like any other.
+  Future<void> _verifyLiveConnection() async {
+    final sent = _service.send(const NetworkMessage(type: NetworkMessageType.ping));
+    if (!sent) {
+      _handleServerDisconnect();
+      return;
+    }
+    final completer = Completer<void>();
+    _pendingPong = completer;
+    try {
+      await completer.future.timeout(resumePongTimeout);
+    } on TimeoutException {
+      _handleServerDisconnect();
+    } finally {
+      if (identical(_pendingPong, completer)) _pendingPong = null;
+    }
   }
 }
 

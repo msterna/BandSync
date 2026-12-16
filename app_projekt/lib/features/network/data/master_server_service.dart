@@ -32,13 +32,19 @@ class ConnectedClient {
 
 /// Mutable per-connection bookkeeping kept inside [MasterServerService].
 class _ClientConnection {
-  _ClientConnection({required this.id, required this.channel});
+  _ClientConnection({required this.id, required this.channel})
+    : lastSeen = DateTime.now();
 
   final String id;
   final WebSocketChannel channel;
   String deviceName = 'Nieznany klient';
   String role = '?';
   bool authorized = false;
+
+  /// Time of the last message received from this client (any type, `ping`
+  /// included). The stale-client sweep drops sessions silent for longer than
+  /// the grace timeout; a live client refreshes this with every heartbeat.
+  DateTime lastSeen;
 }
 
 /// Local HTTP/WebSocket server that acts as the BandSync master: it verifies
@@ -47,16 +53,28 @@ class _ClientConnection {
 /// `sync_request` into its own database and relays live song/slide updates
 /// to every authorized client.
 class MasterServerService {
-  MasterServerService();
+  /// [graceTimeout] is how long a client session may stay silent (no message,
+  /// no `pong`) before the sweep drops it; [sweepInterval] is how often that
+  /// check runs. Both default to the protocol constants and are injectable so
+  /// tests can exercise the same code path with short windows.
+  MasterServerService({
+    Duration? graceTimeout,
+    Duration? sweepInterval,
+  }) : _graceTimeout = graceTimeout ?? connectionGraceTimeout,
+       _sweepInterval = sweepInterval ?? staleClientSweepInterval;
 
   /// Preferred port; when busy, the next [maxPortAttempts] ports are tried.
   static const int defaultPort = 8765;
   static const int maxPortAttempts = 10;
 
+  final Duration _graceTimeout;
+  final Duration _sweepInterval;
+
   final Map<String, _ClientConnection> _clients = {};
   final Set<String> _issuedTokens = {};
   final _uuid = const Uuid();
 
+  Timer? _sweepTimer;
   HttpServer? _server;
   String? _sessionPassword;
   String _sessionName = 'BandSync Master';
@@ -179,6 +197,11 @@ class MasterServerService {
       );
     }
     _server = server;
+    // Periodically drop client sessions that went silent for longer than the
+    // grace timeout (e.g. a device whose socket the OS closed during sleep
+    // without the stream ever reporting done).
+    _sweepTimer?.cancel();
+    _sweepTimer = Timer.periodic(_sweepInterval, (_) => _sweepStaleClients());
     onStatusChanged?.call();
     return server.port;
   }
@@ -186,6 +209,7 @@ class MasterServerService {
   /// Closes every client connection, stops the HTTP server and forgets all
   /// issued tokens.
   Future<void> stop() async {
+    _stopSweep();
     final server = _server;
     _server = null;
     if (server == null) return;
@@ -245,15 +269,24 @@ class MasterServerService {
     );
   }
 
-  void _removeConnection(_ClientConnection connection) {
+  void _removeConnection(_ClientConnection connection, {bool closeChannel = false}) {
     final removed = _clients.remove(connection.id);
     _connectedAt.remove(connection.id);
+    if (closeChannel) {
+      // Closing the socket makes the client notice the break on its side and
+      // start auto-reconnecting (it still holds its session token).
+      unawaitedGuarded(connection.channel.sink.close());
+    }
     if (removed != null) onStatusChanged?.call();
   }
 
   void _handleMessage(_ClientConnection connection, Object? raw) {
     final message = NetworkMessage.tryDecode(raw);
     if (message == null) return;
+
+    // Any message from the client counts as contact: it refreshes the
+    // timestamp the stale-client sweep compares against.
+    connection.lastSeen = DateTime.now();
 
     switch (message.type) {
       case NetworkMessageType.authRequest:
@@ -263,7 +296,118 @@ class MasterServerService {
         _handleLiveMessage(connection, message);
       case NetworkMessageType.syncRequest:
         unawaitedGuarded(_handleSyncRequest(connection, message));
+      case NetworkMessageType.ping:
+        // Keep-alive probe: answer so the client knows this end is alive.
+        connection.channel.sink.add(
+          jsonEncode(const NetworkMessage(type: NetworkMessageType.pong).toJson()),
+        );
     }
+  }
+
+  /// Drops every client session silent for longer than the grace timeout and
+  /// closes its socket, so the affected client starts auto-reconnecting.
+  void _sweepStaleClients() {
+    final now = DateTime.now();
+    for (final client in _clients.values.toList()) {
+      if (now.difference(client.lastSeen) > _graceTimeout) {
+        _removeConnection(client, closeChannel: true);
+      }
+    }
+  }
+
+  void _stopSweep() {
+    _sweepTimer?.cancel();
+    _sweepTimer = null;
+  }
+
+  /// Closes the socket of one connected client (by [clientId] from
+  /// [clients]) without clearing its session bookkeeping or issued tokens —
+  /// models the OS tearing a single connection down during sleep. The client
+  /// sees the break and can re-authenticate with its stored token.
+  Future<void> closeClientSocket(String clientId) async {
+    final connection = _clients[clientId];
+    if (connection == null) return;
+    await connection.channel.sink.close();
+  }
+
+  /// Probes the listening socket with a local TCP connect to detect that the
+  /// OS closed it while the device slept. Returns `false` when the server is
+  /// not running or nothing answers on its port anymore.
+  Future<bool> isSocketAlive() async {
+    final port = _server?.port;
+    if (port == null) return false;
+    try {
+      final socket = await Socket.connect(
+        '127.0.0.1',
+        port,
+        timeout: const Duration(seconds: 2),
+      );
+      await socket.close();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Closes only the listening socket, keeping the session state (password,
+  /// name, issued tokens) intact — models what happens when the OS tears the
+  /// server socket down during sleep. [rebind] restores service afterwards.
+  Future<void> closeListeningSocket() async {
+    final server = _server;
+    _server = null;
+    if (server == null) return;
+    await server.close(force: true);
+  }
+
+  /// Re-binds the HTTP server on [port] after the OS closed the socket during
+  /// sleep, preserving the session password, name and issued tokens so
+  /// already-authorized clients can re-authenticate with their stored token.
+  /// Existing client sockets are dead together with the old server, so they
+  /// are dropped (their sessions and tokens survive). When [port] is no
+  /// longer available, the usual default-port scan is used as a fallback.
+  Future<int> rebind({required int port}) async {
+    _stopSweep();
+    final old = _server;
+    _server = null;
+    if (old != null) {
+      try {
+        await old.close(force: true);
+      } catch (_) {
+        // The socket may already be gone.
+      }
+    }
+    for (final client in _clients.values.toList()) {
+      await client.channel.sink.close();
+    }
+    _clients.clear();
+    _connectedAt.clear();
+
+    HttpServer? server;
+    try {
+      server = await shelf_io.serve(_buildHandler(), InternetAddress.anyIPv4, port);
+    } catch (_) {
+      // The preferred port is busy again: fall back to the default scan.
+      for (var attempt = 0; attempt < maxPortAttempts; attempt++) {
+        try {
+          server = await shelf_io.serve(
+            _buildHandler(),
+            InternetAddress.anyIPv4,
+            defaultPort + attempt,
+          );
+          break;
+        } catch (_) {
+          // Port busy — try the next one.
+        }
+      }
+    }
+    if (server == null) {
+      throw StateError('Nie udało się przywrócić serwera Master');
+    }
+    _server = server;
+    _sweepTimer?.cancel();
+    _sweepTimer = Timer.periodic(_sweepInterval, (_) => _sweepStaleClients());
+    onStatusChanged?.call();
+    return server.port;
   }
 
   /// Handles `sync_request` in both directions: merges the client's local

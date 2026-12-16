@@ -29,7 +29,17 @@ class ClientConnectionService {
     try {
       await channel.ready.timeout(const Duration(seconds: 5));
     } catch (_) {
-      await channel.sink.close();
+      // Bounded close: for a connection that never established the sink's
+      // destination was never set, so its `close()` future would hang forever
+      // and stall the auto-reconnect loop.
+      try {
+        await channel.sink.close().timeout(
+          const Duration(seconds: 1),
+          onTimeout: () {},
+        );
+      } catch (_) {
+        // The channel is dropped either way.
+      }
       rethrow;
     }
     _channel = channel;
@@ -65,9 +75,19 @@ class ClientConnectionService {
     return clean;
   }
 
-  /// Encodes [message] and sends it to the connected master.
-  void send(NetworkMessage message) {
-    _channel?.sink.add(jsonEncode(message.toJson()));
+  /// Encodes [message] and sends it to the connected master. Returns `false`
+  /// when there is no open channel or the write fails (e.g. the OS closed the
+  /// socket during sleep), so callers can react to a dead connection instead
+  /// of discovering it only when the stream reports done.
+  bool send(NetworkMessage message) {
+    final channel = _channel;
+    if (channel == null) return false;
+    try {
+      channel.sink.add(jsonEncode(message.toJson()));
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> disconnect() async {
@@ -76,6 +96,20 @@ class ClientConnectionService {
     _subscription = null;
     _channel = null;
     await subscription?.cancel();
-    await channel?.sink.close();
+    // The close is bounded: for a connection that never established (e.g. the
+    // master is unreachable) the sink's destination was never set, so its
+    // `close()` future would hang forever — waiting on it would stall the
+    // auto-reconnect loop.
+    if (channel != null) {
+      try {
+        await channel.sink.close().timeout(
+          const Duration(seconds: 1),
+          onTimeout: () {},
+        );
+      } catch (_) {
+        // Closing an already-dead socket can fail; the channel is dropped
+        // either way.
+      }
+    }
   }
 }

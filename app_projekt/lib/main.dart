@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
+import 'package:app_projekt/features/network/presentation/widgets/network_lifecycle_observer.dart';
 import 'package:app_projekt/features/song_viewer/presentation/providers/live_follow_provider.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
 import 'package:app_projekt/features/musician_profiles/presentation/screens/profile_selection_screen.dart';
@@ -21,7 +22,12 @@ import 'package:app_projekt/features/song_editor/presentation/screens/song_edito
 void main() {
   runApp(
     const ProviderScope(
-      child: WakeLockManager(child: MyApp()),
+      child: WakeLockManager(
+        // Resumes the Wi-Fi session after the screen wakes up: verifies and
+        // re-binds the master server socket / mDNS, verifies or reconnects
+        // the client connection (see NetworkLifecycleObserver).
+        child: NetworkLifecycleObserver(child: MyApp()),
+      ),
     ),
   );
 }

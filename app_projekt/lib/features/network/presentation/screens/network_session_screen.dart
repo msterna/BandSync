@@ -473,23 +473,24 @@ class _ClientModeSection extends ConsumerWidget {
                     icon: const Icon(Icons.link),
                     label: const Text('Połącz'),
                   ),
-                  data: (status) => FilledButton.icon(
-                    onPressed: status.state == ClientConnectionState.connected
-                        ? () => ref
-                              .read(clientConnectionProvider.notifier)
-                              .disconnect()
-                        : () => _connectManually(context, ref),
-                    icon: Icon(
-                      status.state == ClientConnectionState.connected
-                          ? Icons.link_off
-                          : Icons.link,
-                    ),
-                    label: Text(
-                      status.state == ClientConnectionState.connected
-                          ? 'Rozłącz'
-                          : 'Połącz',
-                    ),
-                  ),
+                  data: (status) {
+                    // While auto-reconnecting the button cancels the loop
+                    // ("Rozłącz"); otherwise it starts a manual connect.
+                    final sessionActive = status.state ==
+                            ClientConnectionState.connected ||
+                        status.state == ClientConnectionState.reconnecting;
+                    return FilledButton.icon(
+                      onPressed: sessionActive
+                          ? () => ref
+                                .read(clientConnectionProvider.notifier)
+                                .disconnect()
+                          : () => _connectManually(context, ref),
+                      icon: Icon(
+                        sessionActive ? Icons.link_off : Icons.link,
+                      ),
+                      label: Text(sessionActive ? 'Rozłącz' : 'Połącz'),
+                    );
+                  },
                   loading: () =>
                       const Center(child: CircularProgressIndicator()),
                 ),
@@ -563,6 +564,11 @@ class _ClientStatusCard extends StatelessWidget {
         Icons.sync,
         const Color(0xFFFFB74D),
         'Łączenie…',
+      ),
+      ClientConnectionState.reconnecting => (
+        Icons.autorenew,
+        const Color(0xFFFFB74D),
+        'Ponowne łączenie…',
       ),
       ClientConnectionState.awaitingPassword => (
         Icons.password,
