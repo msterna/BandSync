@@ -1,6 +1,9 @@
 # Flutter/Dart standard artifacts
 /build/
 **/build/
+
+# Release build output (BandSync.apk / BandSync.ipa)
+dist/
 .dart_tool/
 .flutter-plugins
 .flutter-plugins-dependencies
