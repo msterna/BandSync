@@ -7,6 +7,7 @@ import 'package:app_projekt/features/song_viewer/presentation/widgets/chords_car
 import 'package:app_projekt/features/song_viewer/presentation/widgets/continuous_lyrics_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/draggable_page_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/stage_edit_gate.dart';
+import 'package:app_projekt/features/song_viewer/presentation/widgets/lyrics_text.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/musician_notes_view.dart';
 import 'package:app_projekt/features/settings/data/providers/settings_providers.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_profile_entity.dart';
@@ -67,9 +68,13 @@ class _InstrumentalistViewState extends ConsumerState<InstrumentalistView> {
           child: DraggablePageView(
             controller: _pageController,
             children: [
+              // Left-aligned: the text stays pinned to the left edge, matching
+              // the chord card (chords sit above their syllables with exact
+              // whitespace and must never be re-aligned).
               ContinuousLyricsView(
                 lyrics: widget.song.lyrics,
                 onLongPress: _openSongEditor,
+                alignment: LyricsAlignment.left,
               ),
               GestureDetector(
                 behavior: HitTestBehavior.opaque,

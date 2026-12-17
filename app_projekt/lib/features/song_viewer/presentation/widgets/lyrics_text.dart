@@ -4,6 +4,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:app_projekt/features/song_viewer/presentation/providers/font_size_provider.dart';
 
+/// The horizontal alignment of a lyrics block and its lines.
+enum LyricsAlignment {
+  /// Centered block, centered lines (the Vocalist slide view: the text is
+  /// read from a distance and should sit in the middle of the screen).
+  center,
+
+  /// Left-aligned block, left-aligned lines (instrumental views: the text and
+  /// chords stay pinned to the left edge so the chord-over-syllable layout is
+  /// never broken).
+  left,
+}
+
 /// Renders a block of lyrics (or chords) with the active font-size mode.
 ///
 /// In AUTO mode the largest font that fits the available space is computed
@@ -37,6 +49,12 @@ class LyricsText extends ConsumerWidget {
   /// the bottom touch zone) that AUTO mode must keep the text clear of.
   final double bottomReserve;
 
+  /// Horizontal alignment of the block and its lines in the wrapped
+  /// (non-horizontal) layout. The horizontal chord layout is ALWAYS left —
+  /// the chords sit above their syllables with exact whitespace and must
+  /// never be re-aligned.
+  final LyricsAlignment alignment;
+
   const LyricsText({
     super.key,
     required this.text,
@@ -45,6 +63,7 @@ class LyricsText extends ConsumerWidget {
     this.monospace = false,
     this.padding = EdgeInsets.zero,
     this.bottomReserve = 0,
+    this.alignment = LyricsAlignment.center,
   });
 
   /// Upper bound of the AUTO binary search.
@@ -179,11 +198,18 @@ class LyricsText extends ConsumerWidget {
         final TextScaler? textScaler =
             fixedSize == null ? TextScaler.noScaling : null;
 
+        // The horizontal chord layout is ALWAYS left-aligned (the chords sit
+        // above their syllables with exact whitespace); the wrapped layout
+        // follows the [alignment] parameter.
+        final textAlign = horizontal || alignment == LyricsAlignment.left
+            ? TextAlign.left
+            : TextAlign.center;
+
         final content = Text(
           text,
           style: style,
           textScaler: textScaler,
-          textAlign: TextAlign.center,
+          textAlign: textAlign,
           softWrap: !horizontal,
         );
 
@@ -203,10 +229,16 @@ class LyricsText extends ConsumerWidget {
           );
         }
 
+        // Wrapped layout: the block follows [alignment] — centered for the
+        // Vocalist slide view, pinned to the top-left for instrumental views.
+        final block = alignment == LyricsAlignment.left
+            ? Align(alignment: Alignment.topLeft, child: content)
+            : Center(child: content);
+
         return SingleChildScrollView(
           child: Padding(
             padding: padding,
-            child: Center(child: content),
+            child: block,
           ),
         );
       },

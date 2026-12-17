@@ -19,10 +19,17 @@ class ContinuousLyricsView extends StatelessWidget {
   /// When set, a long press on the lyrics opens the song editor.
   final VoidCallback? onLongPress;
 
+  /// Horizontal alignment of the lyrics block and its lines. Instrumental
+  /// views (Guitarist / Instrumentalist) pass [LyricsAlignment.left] so the
+  /// text stays pinned to the left edge, matching the chord card; the other
+  /// roles keep the centered default.
+  final LyricsAlignment alignment;
+
   const ContinuousLyricsView({
     super.key,
     required this.lyrics,
     this.onLongPress,
+    this.alignment = LyricsAlignment.center,
   });
 
   @override
@@ -40,7 +47,11 @@ class ContinuousLyricsView extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onLongPress: onLongPress,
-      child: LyricsText(text: text, padding: const EdgeInsets.all(20)),
+      child: LyricsText(
+        text: text,
+        padding: const EdgeInsets.all(20),
+        alignment: alignment,
+      ),
     );
   }
 }

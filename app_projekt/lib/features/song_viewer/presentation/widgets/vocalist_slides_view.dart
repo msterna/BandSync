@@ -9,6 +9,17 @@ import 'package:app_projekt/features/song_viewer/presentation/providers/live_fol
 import 'package:app_projekt/features/song_viewer/presentation/stage_edit_gate.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/lyrics_text.dart';
 
+/// The system UI mode restored when leaving the Vocalist slide view: the
+/// standard edge-to-edge mode used by the rest of the app (status bar and
+/// navigation bar visible).
+const SystemUiMode _restoredSystemUiMode = SystemUiMode.edgeToEdge;
+
+/// The immersive mode entered when the Vocalist slide view is shown: both
+/// system bars are hidden so the slide fills the whole tablet screen. The
+/// "sticky" variant lets a quick edge-swipe temporarily reveal the bars
+/// (to check the time or battery) without permanently leaving fullscreen.
+const SystemUiMode _immersiveSystemUiMode = SystemUiMode.immersiveSticky;
+
 /// Vocalist view: one slide at a time with five touch zones overlaid on top
 /// of the slide content, split vertically as 1/4 | 1/2 | 1/4.
 ///
@@ -57,6 +68,25 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
   int _currentSlideIndex = 0;
   bool _isBlackout = false;
   bool _fontMenuOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Fullscreen for the stage: hide both system bars so the slide fills the
+    // whole tablet screen. The layout is NOT shifted (the SafeArea insets are
+    // already handled by the slide content), and the "sticky" variant lets a
+    // quick edge-swipe temporarily reveal the bars without permanently
+    // leaving fullscreen.
+    SystemChrome.setEnabledSystemUIMode(_immersiveSystemUiMode);
+  }
+
+  @override
+  void dispose() {
+    // Restore the standard system bars when leaving the Vocalist view so the
+    // status bar returns on every other screen.
+    SystemChrome.setEnabledSystemUIMode(_restoredSystemUiMode);
+    super.dispose();
+  }
 
   void _goToFirstSlide() {
     HapticFeedback.selectionClick();
@@ -173,7 +203,10 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Slide content (hidden entirely while the blackout is on).
+          // Slide content (hidden entirely while the blackout is on). The
+          // text is centered horizontally: the Vocalist reads from a distance
+          // and there are no chords to align against, so the slide should sit
+          // in the middle of the (now fullscreen) tablet screen.
           if (!_isBlackout) ...[
             SafeArea(
               child: Center(
@@ -182,6 +215,7 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
                   // AUTO mode fits both dimensions against the shrunken area.
                   padding: const EdgeInsets.symmetric(horizontal: 24),
                   bottomReserve: bottomReserve,
+                  alignment: LyricsAlignment.center,
                 ),
               ),
             ),

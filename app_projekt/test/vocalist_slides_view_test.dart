@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -314,6 +315,104 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(_slides[0]), findsOneWidget);
       expect(find.text(_counterAt(0)), findsOneWidget);
+    });
+  });
+
+  group('VocalistSlidesView tablet layout (centering, full width, fullscreen)',
+      () {
+    /// Records every `SystemChrome.setEnabledSystemUIMode` call sent over the
+    /// platform channel, so the tests can prove the view enters immersive mode
+    /// on init and restores edge-to-edge on dispose.
+    final List<String> uiModeCalls = [];
+
+    setUp(() {
+      uiModeCalls.clear();
+    });
+
+    /// Installs a mock handler on the platform channel that records every
+    /// `SystemChrome.setEnabledSystemUIMode` invocation (the argument is the
+    /// mode's string form, e.g. `SystemUiMode.immersiveSticky`).
+    void recordSystemUiModeCalls(WidgetTester tester) {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'SystemChrome.setEnabledSystemUIMode') {
+          uiModeCalls.add(call.arguments as String);
+        }
+        return null;
+      });
+    }
+
+    testWidgets('the slide text is centered horizontally', (tester) async {
+      await _pumpViewer(tester);
+
+      final textWidget = tester.widget<Text>(find.text(_slides[0]));
+      expect(
+        textWidget.textAlign,
+        TextAlign.center,
+        reason: 'the Vocalist slide must be centered (read from a distance)',
+      );
+
+      // The block is wrapped in a Center, not pinned to an edge.
+      expect(
+        find.ancestor(of: find.text(_slides[0]), matching: find.byType(Center)),
+        findsWidgets,
+      );
+    });
+
+    testWidgets('the slide text spans the full screen width (minus small '
+        'margins)', (tester) async {
+      await _pumpViewer(tester);
+
+      final screenLogicalWidth =
+          tester.view.physicalSize.width / tester.view.devicePixelRatio;
+
+      final renderBox =
+          tester.renderObject(find.text(_slides[0])) as RenderBox;
+      final textWidth = renderBox.size.width;
+
+      // The slide content reserves only a 24 px horizontal padding on each
+      // side (plus the 2 px AUTO sub-pixel slack); the text must therefore
+      // span at least 85% of the screen width — a narrow ConstrainedBox or
+      // maxWidth would shrink it far below that.
+      expect(
+        textWidth,
+        greaterThanOrEqualTo(screenLogicalWidth * 0.85),
+        reason: 'the slide text is only $textWidth px wide on a '
+            '$screenLogicalWidth px screen — it does not use the full width',
+      );
+
+      // And it stays inside the screen (no overflow past either edge).
+      final leftEdge = renderBox.localToGlobal(Offset.zero).dx;
+      expect(leftEdge, greaterThanOrEqualTo(0));
+      expect(leftEdge + textWidth, lessThanOrEqualTo(screenLogicalWidth));
+    });
+
+    testWidgets('entering the view hides the system bars (immersiveSticky) '
+        'and leaving restores edge-to-edge', (tester) async {
+      recordSystemUiModeCalls(tester);
+
+      await _pumpViewer(tester);
+      expect(
+        uiModeCalls,
+        contains('SystemUiMode.immersiveSticky'),
+        reason: 'the Vocalist view must enter immersive mode on init',
+      );
+
+      // Leaving the view (popping back to the songbook) restores the standard
+      // system bars.
+      await tester.tapAt(_topLeftZone);
+      await tester.pumpAndSettle();
+
+      expect(
+        uiModeCalls,
+        contains('SystemUiMode.edgeToEdge'),
+        reason: 'leaving the Vocalist view must restore edge-to-edge mode',
+      );
+
+      // The restore call comes after the immersive one.
+      final immersiveIndex = uiModeCalls.indexOf('SystemUiMode.immersiveSticky');
+      final restoreIndex = uiModeCalls.indexOf('SystemUiMode.edgeToEdge');
+      expect(restoreIndex, greaterThan(immersiveIndex));
     });
   });
 }
