@@ -43,6 +43,15 @@ class _DesktopFriendlyScrollBehavior extends MaterialScrollBehavior {
 
 /// Clickable page indicators below a [DraggablePageView], e.g.
 /// `Akordy | Tekst | Notatki`. Tapping a label jumps to that page.
+///
+/// The highlighted tab always mirrors the visible card: while the controller
+/// already reports a page it is read from there, and before the first layout
+/// pass (when `controller.page` is not available yet) it falls back to the
+/// controller's own [PageController.initialPage] — so opening a view that
+/// lands on a non-zero page highlights the matching tab from the very first
+/// frame. The initial offset is applied during layout via a non-notifying
+/// `correctPixels`, so without this fallback the bar would keep highlighting
+/// page 0 until the first user interaction.
 class PageTabBar extends StatelessWidget {
   final PageController controller;
   final List<String> labels;
@@ -62,7 +71,7 @@ class PageTabBar extends StatelessWidget {
       builder: (context, _) {
         final page = controller.hasClients && controller.position.haveDimensions
             ? controller.page!.round().clamp(0, pageCount - 1)
-            : 0;
+            : controller.initialPage;
 
         return Container(
           color: const Color(0xFF141414),
