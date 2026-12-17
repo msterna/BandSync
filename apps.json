@@ -14,6 +14,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.1.8",
+          "buildVersion": "10",
+          "date": "2026-12-17T15:21:50+01:00",
+          "localizedDescription": "### Poprawki (Bug Fixes)\n- **Nawigacja (PageTabBar):** Wyeliminowano jednoklatkowe opóźnienie oraz desynchronizację podświetlenia aktywnej zakładki na dolnym pasku względem domyślnej karty startowej () we wszystkich widokach ról (Gitara, Instrument, Perkusja, Skrzypce, Realizator).",
+          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.8/BandSync.ipa",
+          "size": 9827131
+        },
+        {
           "version": "0.1.7",
           "buildVersion": "9",
           "date": "2026-12-17T10:11:02+01:00",
