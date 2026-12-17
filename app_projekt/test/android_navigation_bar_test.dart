@@ -182,6 +182,32 @@ void main() {
         await database.close();
       },
     );
+
+    testWidgets(
+      'Realizator PageTabBar (Tekst / Notatki) stays above the nav bar',
+      (tester) async {
+        final database = AppDatabase(NativeDatabase.memory());
+        await _activateRole(database, 'Realizator');
+        final songRepository = SongRepositoryImpl(database);
+        await songRepository.insertSong(_song(), const [], const [], const []);
+
+        await _pumpAndroid(
+          tester,
+          database,
+          SongViewerScreen(songId: _songId),
+        );
+
+        // The Realizator layout lands on the Notatki card; its tab bar sits
+        // at the bottom of the SafeArea-wrapped column like every other role.
+        _expectAboveNavigationBar(tester, find.byType(PageTabBar));
+
+        for (final label in ['Tekst', 'Notatki']) {
+          _expectAboveNavigationBar(tester, find.text(label));
+        }
+
+        await database.close();
+      },
+    );
   });
 
   group('Songbook (HomeScreen) on Android (3-button navigation bar)', () {

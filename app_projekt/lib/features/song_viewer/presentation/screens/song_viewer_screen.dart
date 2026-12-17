@@ -20,8 +20,9 @@ import 'package:app_projekt/features/song_viewer/presentation/widgets/vocalist_s
 /// - Perkusja (drummer): Metronome / Lyrics / Notes cards;
 /// - Skrzypce (violinist): Lyrics / Title / Notes cards — the title card
 ///   shows one word per line, scaled to the longest word, plus the key;
-/// - Realizator (sound engineer): a single screen with a large title and
-///   the editable engineer notes for the song + profile;
+/// - Realizator (sound engineer): two swipeable cards — continuous lyrics
+///   and the editable engineer notes for the song + profile (the landing
+///   page), with a bottom tab bar;
 /// - Gitara: the GuitaristView — Chords / Lyrics / Notes cards with the
 ///   key and capo from the profile's default chord set, plus the optional
 ///   semitone transposition control (-12..+12);
@@ -226,8 +227,9 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
   /// App-bar font-size action: a bare `Icons.format_size` icon (no mode
   /// label) opening a menu with the five modes. Selecting one persists it
   /// (SharedPreferences) and every layout — VocalistSlidesView,
-  /// InstrumentalistView (Chords and Continuous lyrics) and DrummerView —
-  /// re-renders instantly through the shared Riverpod provider.
+  /// InstrumentalistView (Chords and Continuous lyrics), DrummerView,
+  /// ViolinistView and SoundEngineerView (both cards) — re-renders
+  /// instantly through the shared Riverpod provider.
   Widget _buildFontSizeAction() {
     final modeAsync = ref.watch(songFontSizeModeProvider);
 

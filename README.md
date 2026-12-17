@@ -13,7 +13,7 @@ Pełna specyfikacja funkcjonalna: [SPECYFIKACJA.md](SPECYFIKACJA.md).
 | **Gitara** (`GuitaristView`) | 3 przesuwane karty **`Tekst ← Akordy → Notatki`** ze startem na karcie środkowej; karta Akordy pokazuje **oryginalną `Tonację`** oraz **`Capo`** z domyślnego zestawu akordów profilu — **bez transpozycji wcale**. |
 | **Instrument** (`InstrumentalistView` — także inne role instrumentalne: Gitara basowa, Pianino, Klawisz…) | Te same 3 karty, ale **bez Capo**: oryginalna `Tonacja` + **kontrolka transpozycji −12..+12 półtonów** (`−1` / `+1`, klik w odczyt resetuje do 0) — wartość **informacyjna** dla ustawienia Transpose w instrumencie (akordy i tonacja zawsze w oryginalnym zapisie), trwale zapisana per `songId` + `profileId`, nieaktywna przy globalnej blokadzie scenicznej. |
 | **Perkusja** | 3 karty **`Tekst ← Metronom → Notatki`**: duży odczyt **BPM** i **metrum**, lampka pulsująca w tempie (akcent na 1. bicie), sceniczny START/STOP, szybkie przyciski tempa (±1/±5) i opcja **auto-startu** metronomu per utwór. |
-| **Realizator** (`SoundEngineerView`) | Pojedynczy ekran **bez** dolnego paska zakładek: duży tytuł utworu + sekcja **notatek realizatora** per utwór i profil, edycja przez `LongPress` lub dyskretną ikonkę edycji, **reaktywne odświeżanie** notatek przez `songDatabaseRevisionProvider`. |
+| **Realizator** (`SoundEngineerView`) | 2 przesuwane karty **`Tekst ← Notatki`** ze startem na karcie **Notatki**: lewa — pełny tekst utworu bez akordów (`ContinuousLyricsView`), prawa — duży tytuł + sekcja **notatek realizatora** per utwór i profil, edycja przez `LongPress` lub dyskretną ikonkę edycji, **reaktywne odświeżanie** notatek przez `songDatabaseRevisionProvider`; pełna obsługa rozmiarów czcionek (tryby ręczne skalują proporcjonalnie notatki i tytuł, `AUTO` dopasowuje 2D z progiem **14 px** dla tekstu notatek). |
 | **Skrzypce** (`ViolinistView`) | 3 karty **`Tekst ← Tytuł → Notatki`** — zoptymalizowane pod słaby wzrok: karta Tytuł bez akordów, na górze duża **`Tonacja`**, niżej tytuł utworu **każde słowo w osobnej linii**, skalowany 2D `AUTO` tak, że najdłuższe słowo wypełnia szerokość karty. |
 | **Wokal** | Tryb slajdowy **bez `AppBar`** — po slajdzie (separator `---`), skalowanie tekstu **2D `AUTO`** w czasie rzeczywistym, proporcjonalna siatka **5 stref dotyku** `1/4 \| 1/2 \| 1/4` (góra: powrót do Śpiewnika / skok na 1. slajd, środek: poprzedni/następny slajd + LongPress → edytor, dół: **Czarny Ekran**), licznik `Slajd X / Y`. |
 
@@ -28,7 +28,7 @@ Pełna specyfikacja funkcjonalna: [SPECYFIKACJA.md](SPECYFIKACJA.md).
   | `Gitara` | `Tonacja`, `Capo`, dolny pasek zakładek |
   | `Instrument` (i inne role instrumentalne) | `Tonacja`, `Transpozycja`, dolny pasek zakładek |
   | `Perkusja` | dolny pasek zakładek |
-  | `Realizator` | brak |
+  | `Realizator` | dolny pasek zakładek |
   | `Skrzypce` | `Tonacja`, dolny pasek zakładek |
   | `Wokal` | brak |
 

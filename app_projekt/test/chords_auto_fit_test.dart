@@ -335,7 +335,10 @@ void main() {
         containsAll(const [ProfileViewSetting.bottomTabs]),
       );
       expect(viewSettingsForRole('Wokal'), isEmpty);
-      expect(viewSettingsForRole('Realizator'), isEmpty);
+      expect(
+        viewSettingsForRole('Realizator'),
+        containsAll(const [ProfileViewSetting.bottomTabs]),
+      );
     });
   });
 

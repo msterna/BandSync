@@ -92,13 +92,13 @@ enum ProfileViewSetting {
 /// - Instrument (and every other instrument role): Tonacja,
 ///   Transpozycja, Dolny pasek zakładek
 /// - Skrzypce: Tonacja, Dolny pasek zakładek
-/// - Perkusja: Dolny pasek zakładek
-/// - Wokal / Realizator: none
+/// - Perkusja / Realizator: Dolny pasek zakładek
+/// - Wokal: none
 Set<ProfileViewSetting> viewSettingsForRole(String? role) {
-  if (MusicianRole.isVocalist(role) || MusicianRole.isSoundEngineer(role)) {
+  if (MusicianRole.isVocalist(role)) {
     return const <ProfileViewSetting>{};
   }
-  if (MusicianRole.isDrummer(role)) {
+  if (MusicianRole.isDrummer(role) || MusicianRole.isSoundEngineer(role)) {
     return const <ProfileViewSetting>{ProfileViewSetting.bottomTabs};
   }
   if (MusicianRole.isViolinist(role)) {
