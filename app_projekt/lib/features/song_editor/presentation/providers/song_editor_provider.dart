@@ -274,6 +274,9 @@ class SongEditorNotifier extends AsyncNotifier<SongEditorState> {
             tags: current.tags,
             chordSets: current.chordSets,
           );
+      // The provider is auto-disposed when the editor screen closes; if the
+      // user left while the write was in flight there is no state to update.
+      if (!ref.mounted) return null;
       state = AsyncData(
         current.copyWith(
           songId: id,
@@ -284,13 +287,18 @@ class SongEditorNotifier extends AsyncNotifier<SongEditorState> {
       );
       return null;
     } catch (error, stack) {
+      if (!ref.mounted) return null;
       state = AsyncError(error, stack);
       return 'Nie udało się zapisać utworu: $error';
     }
   }
 }
 
-final songEditorProvider =
-    AsyncNotifierProvider.family<SongEditorNotifier, SongEditorState, String?>(
-      SongEditorNotifier.new,
-    );
+/// Auto-disposed on purpose: the editor state must not survive the screen.
+/// Without this, `songEditorProvider(null)` kept the last saved song's data
+/// (and its id) after leaving `/song/new`, so reopening the "new song" form
+/// showed it pre-filled and saving again overwrote that song instead of
+/// creating a new one. Disposing on pop guarantees a clean state for every
+/// open and re-reads existing songs from the database.
+final songEditorProvider = AsyncNotifierProvider.autoDispose.family<
+    SongEditorNotifier, SongEditorState, String?>(SongEditorNotifier.new);

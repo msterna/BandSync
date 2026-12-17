@@ -25,7 +25,9 @@ class SongEditorScreen extends ConsumerWidget {
     final songAsync = ref.watch(songEditorProvider(songId));
 
     return PopScope<Object?>(
-      canPop: songAsync.value?.hasUnsavedChanges ?? false,
+      // Free to leave when nothing is unsaved; otherwise intercept the back
+      // action and ask for confirmation before discarding.
+      canPop: !(songAsync.value?.hasUnsavedChanges ?? false),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _confirmDiscard(context);
       },
