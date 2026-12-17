@@ -14,6 +14,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.1.9",
+          "buildVersion": "11",
+          "date": "2026-12-17T23:53:20+01:00",
+          "localizedDescription": "### Ulepszenia (Features)\n- **Widok Wokal:** Dostosowano układ slajdów do pracy na tablecie — tekst jest teraz centrowany i rozciągnięty na maksymalną dostępną szerokość ekranu (z zachowaniem niewielkich marginesów), a górny systemowy pasek stanu jest ukrywany na czas wyświetlania widoku. Wyrównanie do lewej w widokach Gitara i Instrumentalista pozostało bez zmian.\n\n### Poprawki (Bug Fixes)\n- **Nowy utwór:** Naprawiono błąd, przez który po zapisaniu piosenki i powrocie do listy ponowne kliknięcie „+ Nowy utwór” otwierało formularz wypełniony danymi poprzedniego utworu zamiast czystego formularza.",
+          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.9/BandSync.ipa",
+          "size": 9829101
+        },
+        {
           "version": "0.1.8",
           "buildVersion": "10",
           "date": "2026-12-17T15:21:50+01:00",
