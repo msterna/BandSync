@@ -14,6 +14,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.1.7",
+          "buildVersion": "9",
+          "date": "2026-12-17T10:11:02+01:00",
+          "localizedDescription": "• Perkusja: naprawiono zachowanie ustawionego tempa BPM i metrum utworu podczas przełączania kart (Tekst ← Metronom → Notatki).\n• Realizator: dodano boczną kartę z tekstem ciągłym utworu (układ Tekst ← Notatki ze startem na notatkach) oraz pełną obsługę rozmiarów czcionek (w tym tryb 2D AUTO).",
+          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.7/BandSync.ipa",
+          "size": 9827130
+        },
+        {
           "version": "0.1.6",
           "buildVersion": "8",
           "date": "2026-12-16T16:06:00+01:00",
