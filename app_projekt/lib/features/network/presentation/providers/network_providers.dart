@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 import 'package:app_projekt/core/database/app_database.dart';
 import 'package:app_projekt/core/database/database_provider.dart';
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
+import 'package:app_projekt/features/musician_profiles/data/repositories/musician_note_repository.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_profile_entity.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_role.dart';
 import 'package:app_projekt/features/musician_profiles/domain/use_cases/musician_profile_use_cases.dart';
@@ -19,6 +20,8 @@ import 'package:app_projekt/features/network/data/master_server_service.dart';
 import 'package:app_projekt/features/network/data/network_message.dart';
 import 'package:app_projekt/features/network/data/network_token_store.dart';
 import 'package:app_projekt/features/network/domain/entities/sync_song_bundle.dart';
+import 'package:app_projekt/features/network/domain/entities/team_note_entry.dart';
+import 'package:app_projekt/features/network/presentation/providers/team_notes_provider.dart';
 
 /// Working mode selected on the network screen.
 enum NetworkMode {
@@ -355,6 +358,11 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
   @override
   Future<MasterServerStatus> build() async {
     _service.onStatusChanged = _emitStatus;
+    // The master's own "Notatki zespołu" card renders the same aggregation
+    // it broadcasts to clients.
+    _service.onTeamNotesChanged = (songId, notes) => ref
+        .read(teamNotesProvider.notifier)
+        .setForSong(songId, notes);
     // Answer `sync_request` messages with a full database snapshot built
     // from the local Drift database, and merge any snapshot attached by a
     // client into this device's database before answering.
@@ -438,7 +446,29 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
   Future<void> stop() async {
     await _stopBroadcast();
     await _service.stop();
+    // The session is over: no stale team notes may leak into the next one.
+    ref.read(teamNotesProvider.notifier).clearAll();
     state = AsyncValue.data(MasterServerStatus(sessionName: _sessionName));
+  }
+
+  /// Records this device's own note for [songId] in the master aggregation
+  /// (re-broadcast to every connected client). No-op when the server is not
+  /// running.
+  void recordOwnNote({
+    required String songId,
+    required String profileId,
+    required String name,
+    required String role,
+    required String note,
+  }) {
+    if (!_service.isRunning) return;
+    _service.recordLocalNoteUpdate(
+      songId: songId,
+      profileId: profileId,
+      name: name,
+      role: role,
+      note: note,
+    );
   }
 
   /// Called by the app root on `AppLifecycleState.resumed`: verifies that the
@@ -530,8 +560,10 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
 
   /// Pushes the song currently opened on this device (the device hosting the
   /// master server) to every connected client and records it as the live
-  /// state, so clients connecting later catch up.
-  void publishLiveSong(String songId) {
+  /// state, so clients connecting later catch up. Also publishes this
+  /// device's own note for the song into the team-notes aggregation, so the
+  /// band sees it on their "Notatki zespołu" cards.
+  Future<void> publishLiveSong(String songId) async {
     if (!_service.isRunning) return;
     _service.setCurrentLiveSong(songId);
     _service.broadcastLiveMessage(
@@ -540,6 +572,7 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
         payload: {'songId': songId},
       ),
     );
+    await ref.read(noteUpdatePublisherProvider.notifier).publishOwnNote(songId);
   }
 
   /// Pushes the live slide index to every connected client and records it as
@@ -984,6 +1017,9 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     _lastContactAt = null;
     _syncState = SyncState.idle;
     _pendingProfileMatch = null;
+    // The session is over: the "Notatki zespołu" card goes back to its
+    // offline state.
+    ref.read(teamNotesProvider.notifier).clearAll();
     _releaseProfileMatchVerdict();
     _profileMatchVerdict = null;
     _emit();
@@ -1005,6 +1041,30 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       NetworkMessage(
         type: NetworkMessageType.liveSlideChanged,
         payload: {'songId': songId, 'slideIndex': slideIndex},
+      ),
+    );
+  }
+
+  /// Sends this device's note for [songId] to the master (`note_update`);
+  /// the master aggregates it with the other participants' notes and
+  /// re-broadcasts `team_notes` to everyone. A no-op when not connected.
+  void sendNoteUpdate({
+    required String songId,
+    required String profileId,
+    required String name,
+    required String role,
+    required String note,
+  }) {
+    _service.send(
+      NetworkMessage(
+        type: NetworkMessageType.noteUpdate,
+        payload: {
+          'songId': songId,
+          'profileId': profileId,
+          'name': name,
+          'role': role,
+          'note': note,
+        },
       ),
     );
   }
@@ -1228,6 +1288,11 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
             clearLiveSlideIndex: true,
           ),
         );
+        // The live song switched (or this client just joined and caught up):
+        // publish this device's own note for it into the session.
+        unawaitedGuarded(
+          ref.read(noteUpdatePublisherProvider.notifier).publishOwnNote(songId),
+        );
       case NetworkMessageType.liveSlideChanged:
         final songId = message.payload['songId'] as String?;
         final slideIndex = switch (message.payload['slideIndex']) {
@@ -1249,6 +1314,22 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
         // The master announced "no matching profile": release the first-sync
         // gate; there is nothing to merge and no dialog to show.
         _releaseProfileMatchVerdict();
+      case NetworkMessageType.teamNotes:
+        final songId = message.payload['songId'] as String?;
+        if (songId == null) return;
+        final rawNotes = message.payload['notes'];
+        final entries = (rawNotes is List)
+            ? rawNotes
+                .whereType<Map>()
+                .map(
+                  (row) => TeamNoteEntry.tryFromJson(
+                    Map<String, dynamic>.from(row),
+                  ),
+                )
+                .whereType<TeamNoteEntry>()
+                .toList()
+            : <TeamNoteEntry>[];
+        ref.read(teamNotesProvider.notifier).setForSong(songId, entries);
     }
   }
 
@@ -1603,6 +1684,10 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     if (_state == ClientConnectionState.reconnecting) return;
 
     _pendingProfileMatch = null;
+    // The link is down (auto-reconnect may restore it): the "Notatki
+    // zespołu" aggregation is session state and goes back to offline until
+    // the master re-broadcasts it after a successful (re)authentication.
+    ref.read(teamNotesProvider.notifier).clearAll();
     _releaseProfileMatchVerdict();
     _profileMatchVerdict = null;
 
@@ -1747,6 +1832,65 @@ final clientConnectionProvider =
     AsyncNotifierProvider<ClientConnectionNotifier, ClientStatus>(
       ClientConnectionNotifier.new,
     );
+
+// ---------------------------------------------------------------------------
+// Team notes publishing (own note -> session)
+// ---------------------------------------------------------------------------
+
+/// Publishes this device's own note for a song into the active BandSync
+/// session:
+///
+/// - when this device hosts the master server, the note is recorded in the
+///   local aggregation (re-broadcast to every connected client);
+/// - when this device is a session client, it is sent as a `note_update`
+///   message (the master aggregates and re-broadcasts it).
+///
+/// A no-op when offline or without an active profile. Called after a note
+/// save, when the master opens a song and when a client's live song changes.
+class NoteUpdatePublisher extends Notifier<void> {
+  @override
+  void build() {}
+
+  /// Publishes the active profile's note for [songId]. When [profileId] is
+  /// given (a specific profile's note was just saved), the publish happens
+  /// only for that exact profile.
+  Future<void> publishOwnNote(String songId, {String? profileId}) async {
+    final profile = ref.read(activeMusicianProfileProvider).value;
+    if (profile == null) return;
+    if (profileId != null && profile.profileId != profileId) return;
+
+    final note = await ref
+        .read(musicianNoteRepositoryProvider)
+        .getNoteForProfile(songId, profile.profileId);
+
+    final name = profile.name;
+    final role = MusicianRole.displayName(profile.role);
+
+    if (ref.read(masterServerProvider).value?.isRunning ?? false) {
+      ref.read(masterServerProvider.notifier).recordOwnNote(
+        songId: songId,
+        profileId: profile.profileId,
+        name: name,
+        role: role,
+        note: note,
+      );
+      return;
+    }
+    if (ref.read(clientConnectionProvider).value?.isConnected ?? false) {
+      ref.read(clientConnectionProvider.notifier).sendNoteUpdate(
+        songId: songId,
+        profileId: profile.profileId,
+        name: name,
+        role: role,
+        note: note,
+      );
+    }
+  }
+}
+
+final noteUpdatePublisherProvider = NotifierProvider<NoteUpdatePublisher, void>(
+  NoteUpdatePublisher.new,
+);
 
 // ---------------------------------------------------------------------------
 // Sync conflicts

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_note_provider.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_profile_entity.dart';
+import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 
 /// Card 3 of the instrumentalist / drummer layout — a stage-friendly,
 /// read-only view of the notes: the active profile's note as plain text and
@@ -132,6 +133,14 @@ Future<void> _showNoteEditor({
           await ref
               .read(saveMusicianNoteProvider.notifier)
               .save(songId: songId, profileId: profileId, note: trimmed);
+          // The note was saved locally: share it with the active BandSync
+          // session so the other members' "Notatki zespołu" cards refresh.
+          unawaitedGuarded(
+            ref.read(noteUpdatePublisherProvider.notifier).publishOwnNote(
+              songId,
+              profileId: profileId,
+            ),
+          );
           if (sheetContext.mounted) Navigator.of(sheetContext).pop();
         },
       ),

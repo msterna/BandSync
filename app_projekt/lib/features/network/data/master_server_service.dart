@@ -10,6 +10,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'package:app_projekt/features/network/data/network_message.dart';
 import 'package:app_projekt/features/network/domain/entities/sync_song_bundle.dart';
+import 'package:app_projekt/features/network/domain/entities/team_note_entry.dart';
 
 /// Snapshot of one device connected to the master server.
 class ConnectedClient {
@@ -81,8 +82,24 @@ class MasterServerService {
   String? _currentSongId;
   int? _currentSlideIndex;
 
+  /// Aggregated team notes per song: `songId` -> author key -> entry. The
+  /// author key is the participant's active `profileId` (or a synthetic
+  /// per-connection id when no profile was announced), so one entry per
+  /// musician survives reconnects of the same device.
+  final Map<String, Map<String, TeamNoteEntry>> _teamNotes = {};
+
+  /// Maps a connected client id to the author key of its current note
+  /// contribution, so leaving participants can be removed from every song.
+  final Map<String, String> _clientAuthorKeys = {};
+
   /// Invoked whenever the client list or live state changes.
   void Function()? onStatusChanged;
+
+  /// Invoked whenever the aggregated team notes of a song change (a
+  /// `note_update` arrives, a participant joins or leaves). The Riverpod
+  /// layer feeds it into the shared `teamNotesProvider`, so the device
+  /// hosting the master renders the same "Notatki zespołu" card as clients.
+  void Function(String songId, List<TeamNoteEntry> notes)? onTeamNotesChanged;
 
   /// Builds the full database snapshot sent in reply to `sync_request`.
   /// Set by the Riverpod layer through [configureSync].
@@ -135,6 +152,127 @@ class MasterServerService {
     onStatusChanged?.call();
   }
 
+  // -- Team notes aggregation -------------------------------------------------
+
+  /// The aggregated team notes of [songId] (empty when nobody contributed).
+  List<TeamNoteEntry> teamNotesForSong(String songId) =>
+      _teamNotes[songId]?.values.toList() ?? const [];
+
+  /// Records a `note_update` from the connected client [clientId]: replaces
+  /// that participant's entry for [songId] (an empty note removes it) and
+  /// re-broadcasts the song's aggregation to every authorized client. The
+  /// author key is the announced `profileId` when present, otherwise the
+  /// connection id (a device without an active profile still gets one slot).
+  void recordNoteUpdate({
+    required String clientId,
+    required String songId,
+    String? profileId,
+    required String name,
+    required String role,
+    required String note,
+  }) {
+    final connection = _clients[clientId];
+    if (connection == null || !connection.authorized) return;
+    final authorKey =
+        (profileId == null || profileId.isEmpty) ? clientId : profileId;
+    _clientAuthorKeys[clientId] = authorKey;
+    _applyNoteUpdate(
+      authorKey: authorKey,
+      profileId: (profileId == null || profileId.isEmpty) ? null : profileId,
+      songId: songId,
+      name: name,
+      role: role,
+      note: note,
+    );
+  }
+
+  /// Records the note of the device hosting the master itself (it is not a
+  /// member of [_clients]): same aggregation and broadcast as
+  /// [recordNoteUpdate], keyed by its active `profileId`.
+  void recordLocalNoteUpdate({
+    required String songId,
+    required String profileId,
+    required String name,
+    required String role,
+    required String note,
+  }) {
+    _applyNoteUpdate(
+      authorKey: profileId,
+      profileId: profileId,
+      songId: songId,
+      name: name,
+      role: role,
+      note: note,
+    );
+  }
+
+  /// Applies one author's note for [songId] to the aggregation and, when
+  /// anything changed, broadcasts `team_notes` for the song and notifies
+  /// [onTeamNotesChanged] (the master device's own UI).
+  void _applyNoteUpdate({
+    required String authorKey,
+    String? profileId,
+    required String songId,
+    required String name,
+    required String role,
+    required String note,
+  }) {
+    final songNotes = _teamNotes.putIfAbsent(songId, () => {});
+    final trimmed = note.trim();
+    if (trimmed.isEmpty) {
+      songNotes.remove(authorKey);
+    } else {
+      final entry = TeamNoteEntry(
+        profileId: profileId,
+        name: name,
+        role: role,
+        note: trimmed,
+      );
+      if (songNotes[authorKey] == entry) return; // no change, no broadcast
+      songNotes[authorKey] = entry;
+    }
+
+    _broadcastTeamNotes(songId);
+    onTeamNotesChanged?.call(songId, teamNotesForSong(songId));
+  }
+
+  /// Sends the current aggregation of [songId] as a `team_notes` message to
+  /// every authorized client.
+  void _broadcastTeamNotes(String songId) {
+    final encoded = jsonEncode({
+      'type': NetworkMessageType.teamNotes,
+      'payload': {
+        'songId': songId,
+        'notes': teamNotesForSong(songId)
+            .map((entry) => entry.toJson())
+            .toList(),
+      },
+    });
+    for (final client in _clients.values) {
+      if (client.authorized) client.channel.sink.add(encoded);
+    }
+  }
+
+  /// Removes every note contribution of the client [clientId] (it left the
+  /// session) and re-broadcasts each affected song's aggregation.
+  void _removeClientNotes(String clientId) {
+    final authorKey = _clientAuthorKeys.remove(clientId);
+    if (authorKey == null) return;
+    for (final songId in _teamNotes.keys.toList()) {
+      if (_teamNotes[songId]?.remove(authorKey) != null) {
+        _broadcastTeamNotes(songId);
+        onTeamNotesChanged?.call(songId, teamNotesForSong(songId));
+      }
+    }
+  }
+
+  /// Re-broadcasts the aggregation of [songId] to every authorized client
+  /// (used when a participant joins or the live song switches, so late
+  /// arrivals catch up with what is already known).
+  void broadcastTeamNotes(String songId) {
+    _broadcastTeamNotes(songId);
+  }
+
   List<ConnectedClient> get clients {
     final snapshots = _clients.values
         .map(
@@ -171,6 +309,8 @@ class MasterServerService {
     _clients.clear();
     _connectedAt.clear();
     _issuedTokens.clear();
+    _teamNotes.clear();
+    _clientAuthorKeys.clear();
     _currentSongId = null;
     _currentSlideIndex = null;
 
@@ -219,6 +359,8 @@ class MasterServerService {
     _clients.clear();
     _connectedAt.clear();
     _issuedTokens.clear();
+    _teamNotes.clear();
+    _clientAuthorKeys.clear();
     _currentSongId = null;
     _currentSlideIndex = null;
     await server.close(force: true);
@@ -272,6 +414,9 @@ class MasterServerService {
   void _removeConnection(_ClientConnection connection, {bool closeChannel = false}) {
     final removed = _clients.remove(connection.id);
     _connectedAt.remove(connection.id);
+    // The participant left: drop its note contributions so the "Notatki
+    // zespołu" cards of the remaining devices refresh.
+    _removeClientNotes(connection.id);
     if (closeChannel) {
       // Closing the socket makes the client notice the break on its side and
       // start auto-reconnecting (it still holds its session token).
@@ -294,6 +439,8 @@ class MasterServerService {
       case NetworkMessageType.liveSongChanged:
       case NetworkMessageType.liveSlideChanged:
         _handleLiveMessage(connection, message);
+      case NetworkMessageType.noteUpdate:
+        _handleNoteUpdate(connection, message);
       case NetworkMessageType.syncRequest:
         unawaitedGuarded(_handleSyncRequest(connection, message));
       case NetworkMessageType.ping:
@@ -302,6 +449,24 @@ class MasterServerService {
           jsonEncode(const NetworkMessage(type: NetworkMessageType.pong).toJson()),
         );
     }
+  }
+
+  /// Handles `note_update`: records the participant's note for the song in
+  /// the aggregation (the re-broadcast to every client happens inside). The
+  /// author identity falls back to what the connection announced in its
+  /// `auth_request` when the payload omits it.
+  void _handleNoteUpdate(_ClientConnection connection, NetworkMessage message) {
+    if (!connection.authorized) return;
+    final songId = (message.payload['songId'] as String?)?.trim();
+    if (songId == null || songId.isEmpty) return;
+    recordNoteUpdate(
+      clientId: connection.id,
+      songId: songId,
+      profileId: (message.payload['profileId'] as String?)?.trim(),
+      name: (message.payload['name'] as String?)?.trim() ?? connection.deviceName,
+      role: (message.payload['role'] as String?)?.trim() ?? connection.role,
+      note: message.payload['note'] as String? ?? '',
+    );
   }
 
   /// Drops every client session silent for longer than the grace timeout and
@@ -381,6 +546,10 @@ class MasterServerService {
     }
     _clients.clear();
     _connectedAt.clear();
+    // Every client socket died with the old server; their note contributions
+    // come back when they re-authenticate and re-publish.
+    _teamNotes.clear();
+    _clientAuthorKeys.clear();
 
     HttpServer? server;
     try {
@@ -538,6 +707,14 @@ class MasterServerService {
     );
     onStatusChanged?.call();
 
+    // A newly authorized participant catches up with the team notes of the
+    // song currently shown live (if any); it re-publishes its own note in
+    // reaction to the `live_song_changed` broadcast that follows.
+    if (success) {
+      final liveSongId = _currentSongId;
+      if (liveSongId != null) broadcastTeamNotes(liveSongId);
+    }
+
     // An authorized client that announced its active profile gets a
     // profile-matching verdict: a `profile_match` hint when the master
     // database already holds a profile with the same name and role under a
@@ -605,7 +782,8 @@ class MasterServerService {
 
   void _handleLiveMessage(_ClientConnection connection, NetworkMessage message) {
     if (!connection.authorized) return;
-    if (message.type == NetworkMessageType.liveSongChanged) {
+    final songChanged = message.type == NetworkMessageType.liveSongChanged;
+    if (songChanged) {
       _currentSongId = message.payload['songId'] as String?;
       _currentSlideIndex = null;
     } else {
@@ -614,6 +792,13 @@ class MasterServerService {
       _currentSlideIndex = slideIndex is int ? slideIndex : int.tryParse('$slideIndex');
     }
     _relay(message, originId: connection.id);
+    // The live song switched: refresh every client's "Notatki zespołu" card
+    // with the aggregation already known for that song (each client also
+    // re-publishes its own note in reaction to the change).
+    if (songChanged) {
+      final liveSongId = _currentSongId;
+      if (liveSongId != null) broadcastTeamNotes(liveSongId);
+    }
     onStatusChanged?.call();
   }
 

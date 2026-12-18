@@ -43,6 +43,21 @@ abstract final class NetworkMessageType {
   /// Server -> client: answer to [ping]; also refreshes the master's
   /// `lastSeen` timestamp of the client.
   static const String pong = 'pong';
+
+  /// Client -> server: this participant's note for a song changed (or the
+  /// participant joined / the live song switched). Payload carries `songId`,
+  /// `profileId` (when the device has an active profile), `name`, `role`
+  /// and the note text (empty string = the note was removed). The master
+  /// aggregates one entry per author and re-broadcasts [teamNotes].
+  static const String noteUpdate = 'note_update';
+
+  /// Server -> client: the master's aggregated notes of every connected
+  /// participant for one song (`songId`, `notes` — a list of `{profileId,
+  /// name, role, note}` entries). Sent whenever the aggregation changes: a
+  /// `note_update` arrives, a participant joins or leaves, or the live song
+  /// switches. Read-only for the recipients — a device edits only its own
+  /// note on the `NOTATKI` card.
+  static const String teamNotes = 'team_notes';
 }
 
 /// mDNS service type advertised by masters and scanned by clients.

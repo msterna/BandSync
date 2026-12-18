@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_note_provider.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_profile_entity.dart';
+import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 import 'package:app_projekt/features/settings/data/providers/settings_providers.dart';
 import 'package:app_projekt/features/songs/data/models/song_model.dart';
 import 'package:app_projekt/features/song_viewer/presentation/providers/font_size_provider.dart';
@@ -13,9 +14,11 @@ import 'package:app_projekt/features/song_viewer/presentation/stage_edit_gate.da
 import 'package:app_projekt/features/song_viewer/presentation/widgets/continuous_lyrics_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/draggable_page_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/lyrics_text.dart';
+import 'package:app_projekt/features/song_viewer/presentation/widgets/team_notes_view.dart';
 
-/// Sound engineer layout ("Realizator" role): two swipeable cards —
-/// 0. Continuous lyrics, 1. Engineer notes (the default page on open).
+/// Sound engineer layout ("Realizator" role): three swipeable cards —
+/// 0. Continuous lyrics, 1. Engineer notes (the default page on open),
+/// 2. Team notes (read-only, session-aggregated).
 ///
 /// The notes card shows a large song title on top and the engineer's note
 /// for this song + profile below it, editable via a long press or the
@@ -41,7 +44,7 @@ class _SoundEngineerViewState extends ConsumerState<SoundEngineerView> {
   // The notes card (right) is the landing page when a song is opened.
   final PageController _pageController = PageController(initialPage: 1);
 
-  static const _labels = ['Tekst', 'Notatki'];
+  static const _labels = ['Tekst', 'Notatki', 'Notatki zespołu'];
 
   @override
   void dispose() {
@@ -100,6 +103,10 @@ class _SoundEngineerViewState extends ConsumerState<SoundEngineerView> {
                   activeProfile: widget.activeProfile,
                 ),
               ),
+              TeamNotesView(
+                songId: widget.song.id,
+                activeProfile: widget.activeProfile,
+              ),
             ],
           ),
         ),
@@ -109,7 +116,7 @@ class _SoundEngineerViewState extends ConsumerState<SoundEngineerView> {
           PageTabBar(
             controller: _pageController,
             labels: _labels,
-            pageCount: 2,
+            pageCount: 3,
           ),
       ],
     );
@@ -399,6 +406,14 @@ Future<void> _showNoteEditor({
           await ref
               .read(saveMusicianNoteProvider.notifier)
               .save(songId: songId, profileId: profileId, note: trimmed);
+          // The note was saved locally: share it with the active BandSync
+          // session so the other members' "Notatki zespołu" cards refresh.
+          unawaitedGuarded(
+            ref.read(noteUpdatePublisherProvider.notifier).publishOwnNote(
+              songId,
+              profileId: profileId,
+            ),
+          );
           if (sheetContext.mounted) Navigator.of(sheetContext).pop();
         },
       ),

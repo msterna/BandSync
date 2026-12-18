@@ -9,12 +9,13 @@ import 'package:app_projekt/features/song_viewer/presentation/widgets/draggable_
 import 'package:app_projekt/features/song_viewer/presentation/stage_edit_gate.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/lyrics_text.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/musician_notes_view.dart';
+import 'package:app_projekt/features/song_viewer/presentation/widgets/team_notes_view.dart';
 import 'package:app_projekt/features/settings/data/providers/settings_providers.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_profile_entity.dart';
 
-/// Guitarist layout: three swipeable cards —
+/// Guitarist layout: four swipeable cards —
 /// 0. Continuous lyrics, 1. Chords (the default page on open),
-/// 2. Musician notes.
+/// 2. Musician notes, 3. Team notes (read-only, session-aggregated).
 ///
 /// The chords card shows the original key and the capo from the profile's
 /// default chord set, exactly as stored — no transposition control (that
@@ -39,7 +40,7 @@ class _GuitaristViewState extends ConsumerState<GuitaristView> {
   // The middle card (chords) is the landing page when a song is opened.
   final PageController _pageController = PageController(initialPage: 1);
 
-  static const _labels = ['Tekst', 'Akordy', 'Notatki'];
+  static const _labels = ['Tekst', 'Akordy', 'Notatki', 'Notatki zespołu'];
 
   @override
   void dispose() {
@@ -90,6 +91,10 @@ class _GuitaristViewState extends ConsumerState<GuitaristView> {
                 songId: widget.song.id,
                 activeProfile: widget.activeProfile,
               ),
+              TeamNotesView(
+                songId: widget.song.id,
+                activeProfile: widget.activeProfile,
+              ),
             ],
           ),
         ),
@@ -99,7 +104,7 @@ class _GuitaristViewState extends ConsumerState<GuitaristView> {
           PageTabBar(
             controller: _pageController,
             labels: _labels,
-            pageCount: 3,
+            pageCount: 4,
           ),
       ],
     );

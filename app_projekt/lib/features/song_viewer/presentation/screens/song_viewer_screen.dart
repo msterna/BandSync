@@ -66,12 +66,24 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
   }
 
   /// Master side of live control: opening a song on the device hosting the
-  /// master server announces it to every connected client.
+  /// master server announces it to every connected client (and publishes
+  /// this device's own note for the song). Client side: opening a song
+  /// locally while connected publishes this device's own note for it into
+  /// the team-notes aggregation, so members on the same song see it.
   void _publishLiveSongIfNeeded() {
-    if (!(ref.read(masterServerProvider).value?.isRunning ?? false)) return;
-    if (_lastPublishedLiveSongId == widget.songId) return;
-    _lastPublishedLiveSongId = widget.songId;
-    ref.read(masterServerProvider.notifier).publishLiveSong(widget.songId);
+    if (ref.read(masterServerProvider).value?.isRunning ?? false) {
+      if (_lastPublishedLiveSongId == widget.songId) return;
+      _lastPublishedLiveSongId = widget.songId;
+      ref.read(masterServerProvider.notifier).publishLiveSong(widget.songId);
+      return;
+    }
+    if (ref.read(clientConnectionProvider).value?.isConnected ?? false) {
+      unawaitedGuarded(
+        ref.read(noteUpdatePublisherProvider.notifier).publishOwnNote(
+          widget.songId,
+        ),
+      );
+    }
   }
 
   @override

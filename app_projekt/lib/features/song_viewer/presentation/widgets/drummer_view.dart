@@ -7,13 +7,14 @@ import 'package:app_projekt/features/song_viewer/presentation/stage_edit_gate.da
 import 'package:app_projekt/features/song_viewer/presentation/widgets/continuous_lyrics_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/draggable_page_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/musician_notes_view.dart';
+import 'package:app_projekt/features/song_viewer/presentation/widgets/team_notes_view.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_profile_entity.dart';
 import 'package:app_projekt/features/settings/data/providers/settings_providers.dart';
 import 'package:app_projekt/features/songs/data/models/song_model.dart';
 
-/// Drummer layout: three swipeable cards —
+/// Drummer layout: four swipeable cards —
 /// 0. Continuous lyrics, 1. Stage metronome (the default page on open),
-/// 2. Musician notes.
+/// 2. Musician notes, 3. Team notes (read-only, session-aggregated).
 class DrummerView extends ConsumerStatefulWidget {
   final SongModel song;
   final MusicianProfileEntity? activeProfile;
@@ -36,7 +37,7 @@ class _DrummerViewState extends ConsumerState<DrummerView> {
   bool _autoStartValue = false;
   bool _autoStartLoaded = false;
 
-  static const _labels = ['Tekst', 'Metronom', 'Notatki'];
+  static const _labels = ['Tekst', 'Metronom', 'Notatki', 'Notatki zespołu'];
 
   @override
   void initState() {
@@ -105,6 +106,10 @@ class _DrummerViewState extends ConsumerState<DrummerView> {
                 songId: widget.song.id,
                 activeProfile: widget.activeProfile,
               ),
+              TeamNotesView(
+                songId: widget.song.id,
+                activeProfile: widget.activeProfile,
+              ),
             ],
           ),
         ),
@@ -114,7 +119,7 @@ class _DrummerViewState extends ConsumerState<DrummerView> {
           PageTabBar(
             controller: _pageController,
             labels: _labels,
-            pageCount: 3,
+            pageCount: 4,
           ),
       ],
     );
