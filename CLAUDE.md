@@ -38,4 +38,5 @@
 - Przy poleceniach `Bash` ograniczaj długie logi (np. `| tail -n 50`).
 - Nigdy nie przeszukuj ani nie czytaj zawartości katalogu `tmp_pptx_inspect/` (przejściowa paczka robocza z rozpakowanymi plikami PPTX — audyt kodu tego nie wymaga).
 - Przy debugowaniu testów uruchamiaj pojedynczy plik testowy (flutter test ścieżka/do_testu.dart) zamiast całego pakietu i nigdy nie wykonuj więcej niż 3 prób naprawy tego samego błędu bez zatrzymania i zapytania użytkownika.
+- Nie wykonuj nadmiarowego rozpoznania repozytorium — po przeczytaniu wskazanych w prompcie plików od razu przejdź do edycji kodu.
 - Nigdy nie wykonuj `git push` bez wyraźnego polecenia użytkownika — tylko lokalne commity.
