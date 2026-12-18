@@ -1,4 +1,4 @@
-name: Release Android (APK)
+name: Release (APK + IPA)
 
 on:
   push:
@@ -7,6 +7,11 @@ on:
 
 permissions:
   contents: write
+
+# Joby release-apk i build-ios działają równolegle na tym samym tagu.
+# Wyścigu przy zapisie assetów GitHub Release unikamy osobnymi nazwami
+# plików (app-release.apk vs BandSync.ipa) — softprops/action-gh-release@v2
+# dołącza pliki do istniejącego release'u, nie nadpisując assetów drugiego joba.
 
 jobs:
   release-apk:
@@ -79,3 +84,153 @@ jobs:
         with:
           files: app_projekt/build/app/outputs/flutter-apk/app-release.apk
           body: ${{ steps.tag-annotation.outputs.annotation }}
+
+  build-ios:
+    name: Build IPA i aktualizacja źródła SideStore (apps.json)
+    runs-on: macos-latest
+    steps:
+      - name: Pobranie kodu (pełna historia — adnotacja taga i gałąź domyślna)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Konfiguracja Fluttera 3.50.3
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+          cache: true
+
+      - name: Pobranie zależności
+        working-directory: app_projekt
+        run: flutter pub get
+
+      - name: Odczyt wersji i numeru buildu z pubspec.yaml
+        id: version
+        run: |
+          LINE="$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)$/\1 \2/p' app_projekt/pubspec.yaml | head -n 1)"
+          if [ -z "$LINE" ]; then
+            echo "Błąd: nie znaleziono linii version: X.Y.Z+BUILD w app_projekt/pubspec.yaml." >&2
+            exit 1
+          fi
+          echo "version=${LINE%% *}" >> "$GITHUB_OUTPUT"
+          echo "build=${LINE##* }" >> "$GITHUB_OUTPUT"
+
+      - name: Budowanie Runner.app (release, bez podpisu)
+        working-directory: app_projekt
+        run: flutter build ios --release --no-codesign
+
+      - name: Pakowanie BandSync.ipa (Payload/Runner.app)
+        id: package
+        run: |
+          RUNNER_APP="app_projekt/build/ios/iphoneos/Runner.app"
+          if [ ! -d "$RUNNER_APP" ]; then
+            echo "Błąd: po budowie nie znaleziono $RUNNER_APP." >&2
+            exit 1
+          fi
+          mkdir -p dist/ipa/Payload
+          cp -R "$RUNNER_APP" "dist/ipa/Payload/Runner.app"
+          (cd dist/ipa && zip -qry ../BandSync.ipa Payload)
+          IPA_SIZE="$(stat -f%z dist/BandSync.ipa)"
+          echo "ipa_size=${IPA_SIZE}" >> "$GITHUB_OUTPUT"
+          echo "Zapisano: dist/BandSync.ipa (rozmiar: ${IPA_SIZE} B)"
+
+      - name: Odczyt adnotacji taga
+        id: tag-annotation
+        run: |
+          ANNOTATION="$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")"
+          {
+            echo "annotation<<BANDSYNC_EOF"
+            printf '%s' "$ANNOTATION"
+            echo "BANDSYNC_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publikacja GitHub Release z IPA
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/BandSync.ipa
+          body: ${{ steps.tag-annotation.outputs.annotation }}
+
+      - name: Aktualizacja apps.json i push na gałąź domyślną
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
+          IPA_SIZE: ${{ steps.package.outputs.ipa_size }}
+          RELEASE_NOTES: ${{ steps.tag-annotation.outputs.annotation }}
+        run: |
+          set -euo pipefail
+          DEFAULT_BRANCH="${{ github.event.repository.default_branch }}"
+
+          # Checkout taga to detached HEAD — przechodzimy na gałąź domyślną
+          # i synchronizujemy z origin (git pull --rebase) przed zapisem.
+          git checkout "$DEFAULT_BRANCH" 2>/dev/null || git checkout -b "$DEFAULT_BRANCH" "origin/$DEFAULT_BRANCH"
+          git pull --rebase origin "$DEFAULT_BRANCH"
+
+          # Znacznik czasowy ISO 8601 z przesunięciem strefy (np. +00:00).
+          export DATE_ISO="$(date +%Y-%m-%dT%H:%M:%S%z | sed -E 's/([+-][0-9]{2})([0-9]{2})$/\1:\2/')"
+          export DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/v${VERSION}/BandSync.ipa"
+
+          python3 - <<'PYEOF'
+          import json, os, sys
+
+          path = "apps.json"
+          version = os.environ["VERSION"]
+          build = os.environ["BUILD"]
+          size = int(os.environ["IPA_SIZE"])
+          notes = os.environ.get("RELEASE_NOTES") or f"Wersja {version} (build {build})"
+          date_iso = os.environ["DATE_ISO"]
+          download_url = os.environ["DOWNLOAD_URL"]
+
+          with open(path, encoding="utf-8") as f:
+              data = json.load(f)
+
+          versions = data["apps"][0]["versions"]
+          if any(v.get("version") == version and str(v.get("buildVersion")) == build for v in versions):
+              print(f"Wersja {version} (build {build}) już istnieje w apps.json — nic nie zmieniam.")
+              sys.exit(0)
+
+          new_entry = {
+              "version": version,
+              "buildVersion": build,
+              "date": date_iso,
+              "localizedDescription": notes,
+              "downloadURL": download_url,
+              "size": size,
+          }
+
+          def key(entry):
+              try:
+                  v = tuple(int(p) for p in str(entry.get("version", "0")).split("."))
+              except ValueError:
+                  v = (0,)
+              try:
+                  b = int(str(entry.get("buildVersion", "0")))
+              except ValueError:
+                  b = 0
+              return (v, b)
+
+          # Najnowsza wersja na początku tablicy; przy równoległych wydaniach
+          # wstawiamy przed pierwszym starszym wpisem (a nie ślepo na indeks 0).
+          idx = len(versions)
+          for i, existing in enumerate(versions):
+              if key(existing) < key(new_entry):
+                  idx = i
+                  break
+          versions.insert(idx, new_entry)
+
+          with open(path, "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+
+          print(f"Zaktualizowano: apps.json -> wersja {version} (build {build}) na pozycji {idx}.")
+          PYEOF
+
+          git add apps.json
+          if git diff --cached --quiet; then
+            echo "apps.json bez zmian — pomijam commit i push."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "SideStore: wersja ${VERSION} (build ${BUILD})"
+            git push origin "$DEFAULT_BRANCH"
+          fi
