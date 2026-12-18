@@ -47,5 +47,7 @@ slader.dll
 *.pptm
 *.ppsx
 *.ppm
+*.jks
+key.properties
 # Temporary PPTX inspection scratch directory
 tmp_pptx_inspect/
