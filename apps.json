@@ -14,6 +14,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.1.12",
+          "buildVersion": "12",
+          "date": "2026-12-18T02:15:39+01:00",
+          "localizedDescription": "Nowości i zmiany techniczne:\n- Połączenia Master/Slave: dodano domyślną propozycję nazwy serwera ('BandSync NazwaProfilu') oraz trwałe zapamiętywanie nazwy i hasła Mastera na urządzeniu, a także zapamiętywanie hasła połączenia po stronie Slave'a.\n- Android (Release): skonfigurowano stały certyfikat podpisujący wydania APK, zapewniający płynne aktualizacje aplikacji w kolejnych wersjach.",
+          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.12/BandSync.ipa",
+          "size": 9831039
+        },
+        {
           "version": "0.1.9",
           "buildVersion": "11",
           "date": "2026-12-17T23:53:20+01:00",
