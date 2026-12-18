@@ -10,7 +10,7 @@ permissions:
 
 # Joby release-apk i build-ios działają równolegle na tym samym tagu.
 # Wyścigu przy zapisie assetów GitHub Release unikamy osobnymi nazwami
-# plików (app-release.apk vs BandSync.ipa) — softprops/action-gh-release@v2
+# plików (app-release.apk vs BandSync.ipa) — softprops/action-gh-release@v3
 # dołącza pliki do istniejącego release'u, nie nadpisując assetów drugiego joba.
 
 jobs:
@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Pobranie kodu
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Konfiguracja Javy 21 (Temurin)
         uses: actions/setup-java@v4
@@ -80,7 +80,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Publikacja GitHub Release z APK
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: app_projekt/build/app/outputs/flutter-apk/app-release.apk
           body: ${{ steps.tag-annotation.outputs.annotation }}
@@ -90,7 +90,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Pobranie kodu (pełna historia — adnotacja taga i gałąź domyślna)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -146,7 +146,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Publikacja GitHub Release z IPA
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: dist/BandSync.ipa
           body: ${{ steps.tag-annotation.outputs.annotation }}
