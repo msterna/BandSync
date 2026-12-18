@@ -75,7 +75,7 @@ jobs:
           ANNOTATION="$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")"
           {
             echo "annotation<<BANDSYNC_EOF"
-            printf '%s' "$ANNOTATION"
+            printf '%s\n' "$ANNOTATION"
             echo "BANDSYNC_EOF"
           } >> "$GITHUB_OUTPUT"
 
@@ -141,7 +141,7 @@ jobs:
           ANNOTATION="$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")"
           {
             echo "annotation<<BANDSYNC_EOF"
-            printf '%s' "$ANNOTATION"
+            printf '%s\n' "$ANNOTATION"
             echo "BANDSYNC_EOF"
           } >> "$GITHUB_OUTPUT"
 
