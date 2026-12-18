@@ -1,0 +1,81 @@
+name: Release Android (APK)
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release-apk:
+    name: Build APK i publikacja GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pobranie kodu
+        uses: actions/checkout@v4
+
+      - name: Konfiguracja Javy 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Konfiguracja Fluttera 3.50.3
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+          cache: true
+
+      - name: Odtworzenie klucza podpisującego
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > app_projekt/android/bandsync-release.jks
+          {
+            echo "storePassword=${STORE_PASSWORD}"
+            echo "keyPassword=${KEY_PASSWORD}"
+            echo "keyAlias=${KEY_ALIAS}"
+            echo "storeFile=bandsync-release.jks"
+          } > app_projekt/android/key.properties
+
+      - name: Pobranie zależności
+        working-directory: app_projekt
+        run: flutter pub get
+
+      - name: Analiza statyczna
+        working-directory: app_projekt
+        run: flutter analyze
+
+      - name: Testy
+        working-directory: app_projekt
+        run: flutter test
+
+      - name: Budowanie podpisanego APK (release)
+        working-directory: app_projekt
+        run: flutter build apk --release
+
+      - name: Czyszczenie wrażliwych plików
+        if: always()
+        run: rm -f app_projekt/android/bandsync-release.jks app_projekt/android/key.properties
+
+      - name: Odczyt adnotacji taga
+        id: tag-annotation
+        run: |
+          ANNOTATION="$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")"
+          {
+            echo "annotation<<BANDSYNC_EOF"
+            printf '%s' "$ANNOTATION"
+            echo "BANDSYNC_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publikacja GitHub Release z APK
+        uses: softprops/action-gh-release@v2
+        with:
+          files: app_projekt/build/app/outputs/flutter-apk/app-release.apk
+          body: ${{ steps.tag-annotation.outputs.annotation }}
