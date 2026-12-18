@@ -74,6 +74,7 @@ dev_dependencies:
   freezed: ^4.0.3
   json_serializable: ^6.15.2
   flutter_launcher_icons: ^0.14.4
+  flutter_native_splash: ^2.4.8
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -135,3 +136,25 @@ flutter_launcher_icons:
     generate: true
   macos:
     generate: true
+
+# Splash screen configuration (package: flutter_native_splash).
+# The transparent logos are extracted from assets/icon/app_icon.png by
+# tool/generate_splash_logo.py. To change the splash, re-run that script and:
+#   dart run flutter_native_splash:create
+# NOTE: after re-running the generator, re-apply the manual NormalTheme items
+# (dark system bars + display cutout mode) in android/app/src/main/res/
+# values-v31/styles.xml and values-night-v31/styles.xml.
+flutter_native_splash:
+  # The app's stage is always dark (#0D0D0D) — the splash matches it.
+  color: "#0D0D0D"
+  # Treated as @4x; displayed centered at 256 pt on iOS.
+  image: "assets/splash/logo.png"
+  android_gravity: center
+  ios_content_mode: center
+  web: false
+  # Android 12+ uses a different splash API (window background + circular
+  # center logo); the dedicated 1152x1152 asset keeps the artwork inside
+  # the 768 px safe circle.
+  android_12:
+    color: "#0D0D0D"
+    image: "assets/splash/logo_android12.png"

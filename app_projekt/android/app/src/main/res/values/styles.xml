@@ -12,6 +12,9 @@
         <!-- Render under the display cutout (front camera notch) so the
              landscape stage layout can fill the whole width; Flutter's
              SafeArea consumes the resulting viewPadding insets. -->
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:windowFullscreen">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">false</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
     <!-- Theme applied to the Android Window as soon as the process has started.
