@@ -27,6 +27,8 @@
 
 set -euo pipefail
 
+git pull --rebase origin main
+
 # Ścieżki względem katalogu, w którym znajduje się ten skrypt (korzeń
 # repozytorium), niezależnie od miejsca wywołania.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
