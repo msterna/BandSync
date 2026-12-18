@@ -190,7 +190,7 @@ class MasterServerStatus {
     this.port,
     this.localAddresses = const [],
     this.mdnsActive = false,
-    this.sessionName = 'BandSync Master',
+    this.sessionName = masterSessionFallbackName,
     this.clients = const [],
     this.currentSongId,
     this.currentSlideIndex,
@@ -294,12 +294,63 @@ final networkModeProvider =
 // Master server
 // ---------------------------------------------------------------------------
 
+/// Fallback master session name used when the device has no saved name and
+/// the active profile carries none either.
+const String masterSessionFallbackName = 'BandSync Master';
+
+/// Default session name proposed on a device without a saved master name:
+/// `BandSync <NazwaProfilu>` from the active profile, falling back to
+/// [masterSessionFallbackName] when the profile is missing or unnamed.
+String defaultMasterSessionName(String? profileName) {
+  final name = profileName?.trim() ?? '';
+  return name.isEmpty ? masterSessionFallbackName : 'BandSync $name';
+}
+
+/// Persisted defaults of the master session (session name + password) so a
+/// returning user starts the server with one tap. Both values stay editable
+/// on the network screen; starting the server updates them again.
+class MasterSessionDefaults {
+  const MasterSessionDefaults({this.name, this.password});
+
+  final String? name;
+  final String? password;
+}
+
+class MasterSessionDefaultsNotifier extends AsyncNotifier<MasterSessionDefaults> {
+  static const String _nameKey = 'master_session_name';
+  static const String _passwordKey = 'master_session_password';
+
+  @override
+  Future<MasterSessionDefaults> build() async {
+    final prefs = await SharedPreferences.getInstance();
+    return MasterSessionDefaults(
+      name: prefs.getString(_nameKey),
+      password: prefs.getString(_passwordKey),
+    );
+  }
+
+  /// Persists the defaults used for a (re)start of the server.
+  Future<void> save({required String name, required String password}) async {
+    final prefs = await SharedPreferences.getInstance();
+    await Future.wait([
+      prefs.setString(_nameKey, name),
+      prefs.setString(_passwordKey, password),
+    ]);
+    state = AsyncValue.data(MasterSessionDefaults(name: name, password: password));
+  }
+}
+
+final masterSessionDefaultsProvider = AsyncNotifierProvider<
+  MasterSessionDefaultsNotifier,
+  MasterSessionDefaults
+>(MasterSessionDefaultsNotifier.new);
+
 /// Runs the local HTTP/WebSocket master server, broadcasts the `_bandsync._tcp`
 /// mDNS service and tracks connected client devices.
 class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
   final MasterServerService _service = MasterServerService();
   BonsoirBroadcast? _broadcast;
-  String _sessionName = 'BandSync Master';
+  String _sessionName = masterSessionFallbackName;
 
   @override
   Future<MasterServerStatus> build() async {
@@ -351,13 +402,18 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
   }
 
   /// Starts the server with [password] (4-6 chars) and announces it via mDNS.
+  /// The confirmed name and password become the persisted defaults, so the
+  /// next start is a single tap with pre-filled fields.
   Future<void> start({required String password, String? sessionName}) async {
     validateSessionPassword(password);
     state = const AsyncValue.loading();
     try {
       _sessionName = (sessionName?.trim().isNotEmpty ?? false)
           ? sessionName!.trim()
-          : 'BandSync Master';
+          : masterSessionFallbackName;
+      await ref
+          .read(masterSessionDefaultsProvider.notifier)
+          .save(name: _sessionName, password: password);
       final port = await _service.start(
         password: password,
         sessionName: _sessionName,
@@ -862,7 +918,12 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
         role: _announcedRole(profile),
         profileId: profile?.profileId,
       );
-      await _applyAuthResponse(response, host: _host!, port: _port!);
+      await _applyAuthResponse(
+        response,
+        host: _host!,
+        port: _port!,
+        authPassword: password,
+      );
     } catch (error) {
       _errorMessage = 'Autoryzacja nie powiodła się: $error';
       _state = ClientConnectionState.error;
@@ -1135,9 +1196,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     final success = message.payload['success'] == true;
     final reason = message.payload['reason'] as String?;
     if (!success && (reason == 'password_required' || reason == null)) {
-      _state = ClientConnectionState.awaitingPassword;
-      _errorMessage = null;
-      _emit();
+      unawaitedGuarded(_enterAwaitingPassword());
     }
   }
 
@@ -1418,6 +1477,11 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     NetworkMessage response, {
     required String host,
     required int port,
+
+    /// The session password this authentication used (when any): remembered
+    /// for this master on success, so a later token loss reconnects without
+    /// asking the user again.
+    String? authPassword,
   }) async {
     final success = response.payload['success'] == true;
     final token = response.payload['token'] as String?;
@@ -1445,6 +1509,14 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
           token: token,
         );
       }
+      final password = authPassword;
+      if (password != null && password.isNotEmpty) {
+        await NetworkTokenStore.saveServerPassword(
+          host: host,
+          port: port,
+          password: password,
+        );
+      }
       // Connected: stop the mDNS scan so the UI no longer shows a search
       // spinner. The user can restart it with "Skanuj ponownie".
       unawaitedGuarded(stopDiscovery());
@@ -1467,20 +1539,54 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     }
 
     if (reason == 'invalid_password') {
-      // Forget a stale token so the next attempt asks for the password.
+      // Forget the stale token and the remembered password: both are wrong
+      // for this master now, so the next attempt must ask the user.
       await NetworkTokenStore.clearServerToken(host: host, port: port);
+      await NetworkTokenStore.clearServerPassword(host: host, port: port);
     }
 
     // The master is reachable but does not know this client's token (e.g. it
     // was restarted and its session state reset): retrying with the same
     // token can never succeed, so stop the auto-reconnect loop. The socket is
-    // open and waiting — the user can enter the session password now, which
-    // re-establishes the session as usual.
+    // open and waiting — a password remembered for this master retries the
+    // authentication automatically; otherwise the user enters the session
+    // password, which re-establishes the session as usual.
     if (_autoReconnectActive) {
       _stopAutoReconnect();
     }
+    await _enterAwaitingPassword(
+      errorMessage: reason == 'invalid_password' ? 'Nieprawidłowe hasło sesji.' : null,
+    );
+  }
+
+  /// Enters [ClientConnectionState.awaitingPassword] — but first retries the
+  /// authentication with the password remembered for this master, when one
+  /// exists: a master that restarted (losing its issued tokens) then
+  /// reconnects without any user action. A wrong remembered password lands
+  /// back here through [_applyAuthResponse] with the stored value already
+  /// cleared, so the user dialog appears exactly once and lets a changed
+  /// password be entered.
+  Future<void> _enterAwaitingPassword({String? errorMessage}) async {
+    // A concurrent state change (e.g. a socket break while the preference is
+    // being read) owns the status now: do not overwrite it.
+    if (_state != ClientConnectionState.connecting &&
+        _state != ClientConnectionState.reconnecting) {
+      return;
+    }
+    final host = _host;
+    final port = _port;
+    if (host != null && port != null) {
+      final stored = await NetworkTokenStore.getServerPassword(
+        host: host,
+        port: port,
+      );
+      if (stored != null && stored.isNotEmpty) {
+        await submitPassword(stored);
+        return;
+      }
+    }
     _state = ClientConnectionState.awaitingPassword;
-    _errorMessage = reason == 'invalid_password' ? 'Nieprawidłowe hasło sesji.' : null;
+    _errorMessage = errorMessage;
     _emit();
   }
 

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_role.dart';
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
 
@@ -19,15 +20,43 @@ class NetworkSessionScreen extends ConsumerStatefulWidget {
 }
 
 class _NetworkSessionScreenState extends ConsumerState<NetworkSessionScreen> {
-  final TextEditingController _sessionNameController = TextEditingController(
-    text: 'BandSync Master',
-  );
+  final TextEditingController _sessionNameController = TextEditingController();
   final TextEditingController _masterPasswordController =
       TextEditingController();
   final TextEditingController _hostController = TextEditingController();
   final TextEditingController _portController = TextEditingController(
     text: '$defaultPort',
   );
+
+  @override
+  void initState() {
+    super.initState();
+    unawaitedGuarded(_loadMasterDefaults());
+  }
+
+  /// Pre-fills the master fields with the persisted defaults (or, on a
+  /// device without a saved name yet, the proposed `BandSync <profile>`
+  /// name) so a returning user starts the server with one tap. Text already
+  /// typed by the user is never overwritten.
+  Future<void> _loadMasterDefaults() async {
+    final defaults = await ref.read(masterSessionDefaultsProvider.future);
+    if (!mounted) return;
+    var name = defaults.name;
+    if (name == null || name.trim().isEmpty) {
+      final profile = await ref.read(activeMusicianProfileProvider.future);
+      if (!mounted) return;
+      name = defaultMasterSessionName(profile?.name);
+    }
+    if (_sessionNameController.text.isEmpty) {
+      _sessionNameController.text = name;
+    }
+    final password = defaults.password;
+    if (password != null &&
+        password.isNotEmpty &&
+        _masterPasswordController.text.isEmpty) {
+      _masterPasswordController.text = password;
+    }
+  }
 
   @override
   void dispose() {
