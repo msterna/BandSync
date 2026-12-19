@@ -415,4 +415,53 @@ void main() {
       expect(restoreIndex, greaterThan(immersiveIndex));
     });
   });
+
+  group('VocalistSlidesView font-size control removal and projector scaling',
+      () {
+    testWidgets('the fullscreen slide view has no font-size (tT) control', (
+      tester,
+    ) async {
+      await _pumpViewer(tester);
+
+      // The font-size icon was moved to the vocalist notes screen so that no
+      // control occupies the top of the projected slide. The slides view must
+      // be free of it (and of any other format_size icon).
+      expect(
+        find.byIcon(Icons.format_size),
+        findsNothing,
+        reason: 'the slide view must not show the font-size (tT) control',
+      );
+
+      // The slide content and counter are still present.
+      expect(find.text(_slides[0]), findsOneWidget);
+      expect(find.text(_counterAt(0)), findsOneWidget);
+    });
+
+    testWidgets('at projector resolution (1024x768) the slide text scales '
+        'large and stays within the screen', (tester) async {
+      tester.view.physicalSize = const Size(1024, 768);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await _pumpViewer(tester);
+
+      final textWidget = tester.widget<Text>(find.text(_slides[0]));
+      // The AUTO fit is no longer artificially capped near ~48-56 px on a
+      // large surface: with the raised ceiling (200 px), tighter padding and
+      // line height, a short verse grows to fill the projector screen.
+      expect(
+        textWidget.style?.fontSize,
+        greaterThan(56),
+        reason: 'the slide text should scale beyond the old ~48-56 px cap on a '
+            'projector, but got ${textWidget.style?.fontSize}',
+      );
+
+      // And it stays inside the screen (no overflow past either edge).
+      final renderBox = tester.renderObject(find.text(_slides[0])) as RenderBox;
+      final leftEdge = renderBox.localToGlobal(Offset.zero).dx;
+      final rightEdge = leftEdge + renderBox.size.width;
+      expect(leftEdge, greaterThanOrEqualTo(0));
+      expect(rightEdge, lessThanOrEqualTo(1024));
+    });
+  });
 }

@@ -242,4 +242,49 @@ void main() {
       },
     );
   });
+
+  group('VocalistStageView font-size control (moved to the notes screen)', () {
+    testWidgets(
+      'the font-size button is on the notes screen and changes the slide text size',
+      (tester) async {
+        await _pumpStageView(tester);
+
+        // On the slides page there is no font-size control (it was moved to
+        // the notes screen so the projected slide stays free of UI).
+        expect(find.byIcon(Icons.format_size), findsNothing);
+
+        // Baseline (while on the slides page): the default mode is medium
+        // (18 px) — empty SharedPreferences resolves to SongFontSizeMode.medium.
+        final slideTextBefore = tester.widget<Text>(find.text('Zwrotka jedna'));
+        expect(slideTextBefore.style?.fontSize, 18);
+
+        // Swipe up to the notes screen.
+        await _swipeUp(tester);
+        await tester.pumpAndSettle();
+
+        // The font-size button is now available in the notes top bar.
+        expect(find.byIcon(Icons.format_size), findsOneWidget);
+
+        // Open the selector and choose "Bardzo duża" (veryLarge, 32 px).
+        await tester.tap(find.byIcon(Icons.format_size));
+        await tester.pumpAndSettle();
+        expect(find.text('Bardzo duża'), findsOneWidget);
+
+        await tester.tap(find.text('Bardzo duża'));
+        await tester.pumpAndSettle();
+
+        // The popup closed after the selection.
+        expect(find.text('Bardzo duża'), findsNothing);
+
+        // Swipe back down to the slides.
+        await _swipeDown(tester);
+        await tester.pumpAndSettle();
+
+        // The slide text now uses the veryLarge fixed size (32 px): the control
+        // on the notes screen drives the slide text via the shared provider.
+        final slideTextAfter = tester.widget<Text>(find.text('Zwrotka jedna'));
+        expect(slideTextAfter.style?.fontSize, 32);
+      },
+    );
+  });
 }

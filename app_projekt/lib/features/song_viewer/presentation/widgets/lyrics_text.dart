@@ -55,6 +55,17 @@ class LyricsText extends ConsumerWidget {
   /// never be re-aligned.
   final LyricsAlignment alignment;
 
+  /// Upper bound of the AUTO binary search for this widget. The Vocalist
+  /// slide view raises it (projector / iPad) so the text can fill a large
+  /// screen; chord sheets and continuous lyrics keep the default.
+  final double maxAutoSize;
+
+  /// Line-height multiplier for the rendered AND measured text (the
+  /// measure/render contract requires both to agree). The Vocalist slide
+  /// view tightens it toward PowerPoint proportions; the default keeps the
+  /// existing 1.35 for chords and continuous lyrics.
+  final double lineHeight;
+
   const LyricsText({
     super.key,
     required this.text,
@@ -64,10 +75,16 @@ class LyricsText extends ConsumerWidget {
     this.padding = EdgeInsets.zero,
     this.bottomReserve = 0,
     this.alignment = LyricsAlignment.center,
+    this.maxAutoSize = _defaultMaxAutoSize,
+    this.lineHeight = _defaultLineHeight,
   });
 
-  /// Upper bound of the AUTO binary search.
-  static const double _maxAutoSize = 96.0;
+  /// Default upper bound of the AUTO binary search (chord sheets and
+  /// continuous lyrics). The Vocalist slide view overrides it.
+  static const double _defaultMaxAutoSize = 96.0;
+
+  /// Default line-height multiplier (chord sheets and continuous lyrics).
+  static const double _defaultLineHeight = 1.35;
 
   /// Sub-pixel slack subtracted from the AUTO fit box in BOTH dimensions.
   /// iOS CoreText renders a line a hair wider/taller than the
@@ -177,16 +194,28 @@ class LyricsText extends ConsumerWidget {
               maxWidth: boxWidth,
               maxHeight: boxHeight,
               noWrap: horizontal,
+              maxAutoSize: maxAutoSize,
               // Measured with the very style the text is rendered with
               // (same fontFamily / fontFamilyFallback / height) — a
               // different measurement font underestimates the widest line
               // (the monospace chord font is wider than the UI default)
-              // and lets chord lines overflow the card.
-              styleFor: (size) =>
-                  _textStyle(size, color: color, monospace: monospace),
+              // and lets chord lines overflow the card. The [lineHeight] is
+              // pinned here too so the measure and render never disagree on
+              // the line spacing.
+              styleFor: (size) => _textStyle(
+                size,
+                color: color,
+                monospace: monospace,
+                lineHeight: lineHeight,
+              ),
             );
 
-        final style = _textStyle(fontSize, color: color, monospace: monospace);
+        final style = _textStyle(
+          fontSize,
+          color: color,
+          monospace: monospace,
+          lineHeight: lineHeight,
+        );
 
         // AUTO mode computed the size exactly against the card window with
         // the UNSCALED [TextPainter], so the iOS system Dynamic Type scaler
@@ -331,11 +360,12 @@ class LyricsText extends ConsumerWidget {
     double fontSize, {
     required Color color,
     required bool monospace,
+    double lineHeight = _defaultLineHeight,
   }) {
     return TextStyle(
       inherit: false,
       fontSize: fontSize,
-      height: 1.35,
+      height: lineHeight,
       letterSpacing: 0.0,
       fontWeight: FontWeight.w400,
       color: color,
@@ -347,7 +377,7 @@ class LyricsText extends ConsumerWidget {
   }
 
   /// Finds the largest font size (in the readable range, up to
-  /// [_maxAutoSize]) that renders the whole block inside the given 2D box.
+  /// [maxAutoSize]) that renders the whole block inside the given 2D box.
   ///
   /// A size is accepted only when BOTH hold:
   ///  * the widest single line measured without any width limit
@@ -366,6 +396,7 @@ class LyricsText extends ConsumerWidget {
     required double maxHeight,
     required bool noWrap,
     required TextStyle Function(double fontSize) styleFor,
+    double maxAutoSize = _defaultMaxAutoSize,
   }) {
     // Readable lower bound: continuous text stays at 14 px, monospace
     // chord sheets at 13 px.
@@ -403,7 +434,7 @@ class LyricsText extends ConsumerWidget {
       maxWidth: maxWidth,
       maxHeight: maxHeight,
       fits: fits,
-      maxAutoSize: _maxAutoSize,
+      maxAutoSize: maxAutoSize,
       minAutoSize: minSize,
     );
   }

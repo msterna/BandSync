@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 
-import 'package:app_projekt/features/song_viewer/presentation/providers/font_size_provider.dart';
 import 'package:app_projekt/features/song_viewer/presentation/providers/live_follow_provider.dart';
 import 'package:app_projekt/features/song_viewer/presentation/stage_edit_gate.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/lyrics_text.dart';
@@ -75,9 +74,20 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
   /// a touch zone) must not switch slides.
   static const double _swipeVelocityThreshold = 200;
 
+  /// Upper bound of the AUTO binary search for slide text. Raised far above
+  /// the shared 96 px default so that on a projector / iPad (landscape) the
+  /// verse fills nearly the whole screen, PowerPoint-style. On smaller
+  /// surfaces the fit is width/height-limited long before this ceiling, so
+  /// it only ever helps large screens.
+  static const double _slideMaxFontSize = 200.0;
+
+  /// Line-height multiplier for slide text, tightened from the shared 1.35
+  /// toward PowerPoint proportions so an 8–10 line verse gains the largest
+  /// possible font while staying legible.
+  static const double _slideLineHeight = 1.1;
+
   int _currentSlideIndex = 0;
   bool _isBlackout = false;
-  bool _fontMenuOpen = false;
 
   @override
   void initState() {
@@ -216,32 +226,41 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
           // Slide content (hidden entirely while the blackout is on). The
           // text is centered horizontally: the Vocalist reads from a distance
           // and there are no chords to align against, so the slide should sit
-          // in the middle of the (now fullscreen) tablet screen.
+          // in the middle of the (now fullscreen) tablet screen. The AUTO fit
+          // is raised to a projector/iPad ceiling and the line spacing is
+          // tightened toward PowerPoint proportions so a multi-line verse
+          // fills nearly the whole screen.
           if (!_isBlackout) ...[
             SafeArea(
               child: Center(
                 child: LyricsText(
                   text: slideText,
                   // AUTO mode fits both dimensions against the shrunken area.
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
                   bottomReserve: bottomReserve,
                   alignment: LyricsAlignment.center,
+                  maxAutoSize: _slideMaxFontSize,
+                  lineHeight: _slideLineHeight,
                 ),
               ),
             ),
-            // Slide counter kept well inside the safe area so the rounded
-            // screen corners never clip it.
-            SafeArea(
-              child: Align(
-                alignment: Alignment.bottomRight,
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 28, bottom: 16),
-                  child: Text(
-                    'Slajd ${index + 1} / ${slides.length}',
-                    style: const TextStyle(
-                      color: Color(0xFFB0B0B0),
-                      fontSize: 13,
-                    ),
+            // Slide counter as a Positioned overlay in the bottom-right
+            // corner: it no longer takes height from the text container. The
+            // SafeArea keeps it clear of the rounded screen corners.
+            Positioned(
+              right: 28,
+              bottom: 16,
+              child: SafeArea(
+                top: false,
+                left: false,
+                child: Text(
+                  'Slajd ${index + 1} / ${slides.length}',
+                  style: const TextStyle(
+                    color: Color(0xFFB0B0B0),
+                    fontSize: 13,
                   ),
                 ),
               ),
@@ -250,9 +269,6 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
 
           // Touch zones: five bands in the song view, two halves in blackout.
           if (_isBlackout) _buildBlackoutZones() else _buildTouchZones(),
-
-          // Font-size menu on top of everything so it stays tappable.
-          if (!_isBlackout) _buildFontMenu(),
         ],
       ),
     );
@@ -357,92 +373,4 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
     );
   }
 
-  /// Discrete semi-transparent font-size icon centered at the very top of
-  /// the safe area, between the two top touch zones, so it never conflicts
-  /// with "back to songbook" or "jump to slide 1".
-  Widget _buildFontMenu() {
-    final modeAsync = ref.watch(songFontSizeModeProvider);
-
-    return SafeArea(
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: _fontMenuOpen
-            ? _FontSelectorPopup(
-                modeAsync: modeAsync,
-                onClose: () => setState(() => _fontMenuOpen = false),
-              )
-            : IconButton(
-                onPressed: () => setState(() => _fontMenuOpen = true),
-                icon: const Icon(
-                  Icons.format_size,
-                  color: Color(0x66EDEDED),
-                  size: 20,
-                ),
-                tooltip: 'Rozmiar czcionki',
-              ),
-      ),
-    );
-  }
-}
-
-/// Small popup listing all font-size modes; the active one is highlighted.
-class _FontSelectorPopup extends ConsumerWidget {
-  final AsyncValue<SongFontSizeMode> modeAsync;
-  final VoidCallback onClose;
-
-  const _FontSelectorPopup({required this.modeAsync, required this.onClose});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final current = modeAsync.value;
-
-    return Material(
-      color: const Color(0xFF1A1A1A),
-      borderRadius: BorderRadius.circular(10),
-      elevation: 4,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final mode in SongFontSizeMode.values)
-              InkWell(
-                onTap: () {
-                  ref.read(songFontSizeModeProvider.notifier).setMode(mode);
-                  onClose();
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 8,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        mode == current
-                            ? Icons.radio_button_checked
-                            : Icons.radio_button_unchecked,
-                        size: 16,
-                        color: mode == current
-                            ? const Color(0xFFFFB74D)
-                            : const Color(0xFFB0B0B0),
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        mode.label,
-                        style: const TextStyle(
-                          color: Color(0xFFEDEDED),
-                          fontSize: 14,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
 }
