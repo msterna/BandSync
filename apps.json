@@ -14,6 +14,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.1.15",
+          "buildVersion": "15",
+          "date": "2026-12-19T16:16:16+00:00",
+          "localizedDescription": "Nowości i ulepszenia:\n- Widok Wokal: dodano gest przesunięcia w górę otwierający ekran z własnymi notatkami wokalisty oraz zakładką 'Notatki zespołu' po prawej stronie.\n- Zestawy akordów: ograniczono listę wyboru profili przy przypisywaniu zestawów wyłącznie do ról wyświetlających akordy (Gitara oraz role instrumentalne).\n- Dystrybucja (Windows): dodano pełne wsparcie platformy Windows oraz automatyczne budowanie paczki BandSync-windows-x64.zip w GitHub Actions (obok Androida APK i iOS IPA).",
+          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.15/BandSync.ipa",
+          "size": 10152667
+        },
+        {
           "version": "0.1.14",
           "buildVersion": "14",
           "date": "2026-12-18T23:39:55+00:00",
