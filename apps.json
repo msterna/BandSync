@@ -14,6 +14,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.1.16",
+          "buildVersion": "16",
+          "date": "2026-12-19T20:28:27+00:00",
+          "localizedDescription": "Ulepszenia widoku Wokal (tablet / projektor):\n- Pełnoekranowe skalowanie slajdów: zwiększono maksymalny rozmiar czcionki AUTO do 200 px, zacieśniono interlinię (1.1) oraz zmniejszono marginesy, dzięki czemu tekst wypełnia ekran na wzór prezentacji PowerPoint.\n- Czysty ekran pod projektor: usunięto ikonkę zmiany rozmiaru czcionki z głównego ekranu slajdów i przeniesiono ją na ekran Notatek wokalisty (wysuwany gestem w górę), a licznik slajdów umieszczono jako dyskretną nakładkę w prawym dolnym rogu.",
+          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.16/BandSync.ipa",
+          "size": 10155897
+        },
+        {
           "version": "0.1.15",
           "buildVersion": "15",
           "date": "2026-12-19T16:16:16+00:00",
