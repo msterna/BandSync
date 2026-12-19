@@ -14,6 +14,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.1.17",
+          "buildVersion": "17",
+          "date": "2026-12-19T22:40:28+00:00",
+          "localizedDescription": "Poprawki widoku Wokal (projektor / tablet):\n- Maksymalny kontrast na projektorze: zmieniono kolor tekstu slajdów w widoku Wokal z przygaszonej szarości (#D8D8D8) na czystą biel (#FFFFFF), zachowując dotychczasowe ustawienia motywu dla ekranów statywowych.\n- Doprecyzowano boczne marginesy slajdu (5 px) dla jeszcze lepszego wykorzystania szerokości ekranu.",
+          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.17/BandSync.ipa",
+          "size": 10155901
+        },
+        {
           "version": "0.1.16",
           "buildVersion": "16",
           "date": "2026-12-19T20:28:27+00:00",
