@@ -4,7 +4,7 @@
 - Cały kod aplikacji Flutter (`pubspec.yaml`, `lib/`, `test/`, `android/`, `ios/`, `macos/`, `web/`) znajduje się w podkatalogu **`app_projekt/`** (a nie w katalogu głównym repozytorium).
 - Wszystkie polecenia `flutter ...` oraz `dart ...` uruchamiaj wyłącznie wewnątrz `app_projekt/` (np. `cd app_projekt && flutter analyze && flutter test`).
 - W katalogu głównym repozytorium znajdują się wyłącznie dokumentacja (`CLAUDE.md`, `README.md`, `SPECYFIKACJA.md`), licencja (`LICENSE`), źródło AltStore (`apps.json`) oraz skrypt wydaniowy (`release.sh`).
-- Aktualny stan (16.12.2026): wersja aplikacji 0.1.6 (build 8); `flutter analyze` bez uwag, testy 64/64 zielone (audyt 14.12.2026).
+- Aktualny stan (19.12.2026): wersja aplikacji 0.1.15 (build 15); `flutter analyze` bez uwag, testy 150/150 zielone.
 
 ## Stos technologiczny i architektura
 - Używaj nowoczesnego Fluttera 3.x (Material 3) oraz null-safe Dart.
@@ -25,7 +25,8 @@
 
 ## Zasady domenowe (BandSync)
 - Nigdy nie przeliczaj akordów ani tonacji przy transpozycji — wartość −12..+12 półtonów (`InstrumentalistView`, klucz `transposition_<songId>_<profileId>`) jest wyłącznie informacyjna dla ustawienia Transpose w instrumencie; akordy i tonacja są zawsze wyświetlane w oryginalnym zapisie z bazy. Kontrolka transpozycji nie występuje w `GuitaristView` (Gitara).
-- Czcionka `AUTO`: skalowanie 2D (szerokość i wysokość) z dolnymi progami — **6 px dla akordów** (karta akordów nigdy nie przewija się poziomo) i **14 px dla tekstu ciągłego**; pomiar `TextPainter` musi używać identycznego stylu co render (sztywne `letterSpacing`, monospace dla akordów), a w poziomie mierzy wewnątrz `SafeArea` (nigdy pełny `MediaQuery.size` sprzed `SafeArea`).
+- Czcionka `AUTO`: skalowanie 2D (szerokość i wysokość) z dolnymi progami — **6 px dla akordów** (karta akordów nigdy nie przewija się poziomo) i **14 px dla tekstu ciągłego**; pomiar `TextPainter` musi używać identycznego stylu co render (sztywne `letterSpacing`, monospace dla akordów), a w poziomie mierzy wewnątrz `SafeArea` (nigdy pełny `MediaQuery.size` sprzed `SafeArea`). Wyjątek slajdów Wokal (`VocalistSlidesView`): górny limit AUTO podniesiony do **200 px** (domyślnie 96), interlinia zwężona do **1.1** (domyślnie 1.35) i minimalne marginesy (16 px w poziomie / 10 px w pionie) — tekst ma wypełniać ekran projektora/iPada w poziomie (wzór PowerPoint); parametry `maxAutoSize`/`lineHeight` w `LyricsText`.
+- Widok Wokal (`VocalistSlidesView`): główny ekran slajdów jest wolny od jakichkolwiek elementów sterujących (projektor) — kontrolka rozmiaru czcionki (`tT`, ikona `format_size`) znajduje się na dolnym ekranie (Notatki wokalisty, `VocalistNotesScreen`) w górnym pasku obok przycisku powrotu do slajdów; licznik `Slajd X / Y` to nakładka `Positioned` w prawym dolnym rogu `Stack` (nie zabiera wysokości kontenerowi z tekstem).
 - Tryb poziomy (Dynamic Island/wycięcie): cała zawartość widoków scenicznych obejmuje `SafeArea` (margines lewy/prawy i dolny); wyjątek — siatka stref dotyku Wokalu pokrywa cały ekran.
 - Android: nazwa aplikacji `BandSync`, pakiet `io.github.msterna.bandsync`; uprawnienia mDNS/Wi-Fi (`CHANGE_WIFI_MULTICAST_STATE`, `NEARBY_WIFI_DEVICES` z `neverForLocation`) w manifeście `main`; `windowLayoutInDisplayCutoutMode=shortEdges`; stałe dolne elementy zostają powyżej `MediaQuery.viewPaddingOf(context).bottom` (pilnuje `test/android_navigation_bar_test.dart`).
 - Wersja aplikacji jest pobierana dynamicznie z `pubspec.yaml` przez `package_info_plus` (`appVersionProvider`) — nie hardkoduj numeru wersji w kodzie; podbijanie wersji i budowanie paczek odbywa się przez `./release.sh` (katalog główny repozytorium).
