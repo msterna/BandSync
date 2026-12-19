@@ -79,7 +79,7 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
   /// verse fills nearly the whole screen, PowerPoint-style. On smaller
   /// surfaces the fit is width/height-limited long before this ceiling, so
   /// it only ever helps large screens.
-  static const double _slideMaxFontSize = 200.0;
+  static const double _slideMaxFontSize = 300.0;
 
   /// Line-height multiplier for slide text, tightened from the shared 1.35
   /// toward PowerPoint proportions so an 8–10 line verse gains the largest
@@ -235,10 +235,14 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
               child: Center(
                 child: LyricsText(
                   text: slideText,
+                  // Pure white for maximum contrast on the projector. Passed
+                  // here (not in the LyricsText default) so the close-range
+                  // stand screens of the other roles keep their 0xFFEDEDED.
+                  color: const Color(0xFFFFFFFF),
                   // AUTO mode fits both dimensions against the shrunken area.
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
+                    horizontal: 1,
+                    vertical: 1,
                   ),
                   bottomReserve: bottomReserve,
                   alignment: LyricsAlignment.center,

@@ -370,7 +370,7 @@ void main() {
           tester.renderObject(find.text(_slides[0])) as RenderBox;
       final textWidth = renderBox.size.width;
 
-      // The slide content reserves only a 24 px horizontal padding on each
+      // The slide content reserves only a 1 px horizontal padding on each
       // side (plus the 2 px AUTO sub-pixel slack); the text must therefore
       // span at least 85% of the screen width — a narrow ConstrainedBox or
       // maxWidth would shrink it far below that.
@@ -447,7 +447,7 @@ void main() {
 
       final textWidget = tester.widget<Text>(find.text(_slides[0]));
       // The AUTO fit is no longer artificially capped near ~48-56 px on a
-      // large surface: with the raised ceiling (200 px), tighter padding and
+      // large surface: with the raised ceiling (300 px), tighter padding and
       // line height, a short verse grows to fill the projector screen.
       expect(
         textWidget.style?.fontSize,
@@ -462,6 +462,18 @@ void main() {
       final rightEdge = leftEdge + renderBox.size.width;
       expect(leftEdge, greaterThanOrEqualTo(0));
       expect(rightEdge, lessThanOrEqualTo(1024));
+    });
+
+    testWidgets('the slide text is pure white for maximum projector '
+        'contrast', (tester) async {
+      await _pumpViewer(tester);
+
+      final textWidget = tester.widget<Text>(find.text(_slides[0]));
+      expect(
+        textWidget.style?.color,
+        const Color(0xFFFFFFFF),
+        reason: 'the projected slide text must be pure white (#FFFFFF)',
+      );
     });
   });
 }
