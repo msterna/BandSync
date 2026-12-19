@@ -9,7 +9,7 @@
       "developerName": "msterna",
       "subtitle": "Prompter sceniczny i synchronizator zespołu",
       "localizedDescription": "BandSync to prompter sceniczny i synchronizator dla zespołów muzycznych. Oferuje dedykowane układy widoków dla 6 ról (Gitara, Instrument, Perkusja, Realizator, Skrzypce, Wokal), inteligentne skalowanie tekstu AUTO 2D, śpiewnik z szybką wyszukiwarką oraz synchronizację na żywo po lokalnej sieci Wi-Fi bez internetu i chmury.",
-      "iconURL": "https://githubusercontent.com",
+      "iconURL": "https://github.com/msterna/BandSync/blob/main/app_projekt/assets/icon/app_icon.png?raw=true",
       "tintColor": "#FFB74D",
       "category": "utilities",
       "versions": [
