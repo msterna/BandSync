@@ -136,6 +136,8 @@ flutter_launcher_icons:
     generate: true
   macos:
     generate: true
+  windows:
+    generate: true
 
 # Splash screen configuration (package: flutter_native_splash).
 # The transparent logos are extracted from assets/icon/app_icon.png by

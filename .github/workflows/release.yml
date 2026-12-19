@@ -1,4 +1,4 @@
-name: Release (APK + IPA)
+name: Release (APK + IPA + Windows)
 
 on:
   push:
@@ -8,10 +8,11 @@ on:
 permissions:
   contents: write
 
-# Joby release-apk i build-ios działają równolegle na tym samym tagu.
-# Wyścigu przy zapisie assetów GitHub Release unikamy osobnymi nazwami
-# plików (app-release.apk vs BandSync.ipa) — softprops/action-gh-release@v3
-# dołącza pliki do istniejącego release'u, nie nadpisując assetów drugiego joba.
+# Joby release-apk, build-ios i build-windows działają równolegle na tym samym
+# tagu. Wyścigu przy zapisie assetów GitHub Release unikamy osobnymi nazwami
+# plików (app-release.apk vs BandSync.ipa vs BandSync-windows-x64.zip) —
+# softprops/action-gh-release@v3 dołącza pliki do istniejącego release'u,
+# nie nadpisując assetów pozostałych jobów.
 
 jobs:
   release-apk:
@@ -234,3 +235,56 @@ jobs:
             git commit -m "SideStore: wersja ${VERSION} (build ${BUILD})"
             git push origin "$DEFAULT_BRANCH"
           fi
+
+  build-windows:
+    name: Build Windows (x64) i publikacja GitHub Release
+    runs-on: windows-latest
+    steps:
+      - name: Pobranie kodu (pełna historia — adnotacja taga)
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Konfiguracja Fluttera 3.50.3
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+          cache: true
+
+      - name: Pobranie zależności
+        working-directory: app_projekt
+        run: flutter pub get
+
+      - name: Budowanie Windows x64 (release)
+        working-directory: app_projekt
+        run: flutter build windows --release
+
+      - name: Pakowanie BandSync-windows-x64.zip (zawartość Release/)
+        shell: pwsh
+        run: |
+          $src = "app_projekt/build/windows/x64/runner/Release"
+          if (-not (Test-Path $src)) {
+            Write-Host "Błąd: po budowie nie znaleziono $src." -ForegroundColor Red
+            exit 1
+          }
+          Compress-Archive -Path "$src\*" -DestinationPath "BandSync-windows-x64.zip"
+          $size = (Get-Item "BandSync-windows-x64.zip").Length
+          Write-Host "Zapisano: BandSync-windows-x64.zip (rozmiar: $size B)"
+
+      - name: Odczyt adnotacji taga
+        id: tag-annotation
+        shell: bash
+        run: |
+          ANNOTATION="$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")"
+          {
+            echo "annotation<<BANDSYNC_EOF"
+            printf '%s\n' "$ANNOTATION"
+            echo "BANDSYNC_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publikacja GitHub Release z ZIP (Windows)
+        uses: softprops/action-gh-release@v3
+        with:
+          files: BandSync-windows-x64.zip
+          body: ${{ steps.tag-annotation.outputs.annotation }}
