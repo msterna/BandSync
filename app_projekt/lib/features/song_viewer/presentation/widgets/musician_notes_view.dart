@@ -1,10 +1,9 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_note_provider.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_profile_entity.dart';
-import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
+import 'package:app_projekt/features/song_viewer/presentation/widgets/note_editor_sheet.dart';
 
 /// Card 3 of the instrumentalist / drummer layout — a stage-friendly,
 /// read-only view of the notes: the active profile's note as plain text and
@@ -47,12 +46,14 @@ class MusicianNotesView extends ConsumerWidget {
           // Long press anywhere on this card opens the note editor for the
           // active profile (disabled when no profile is active).
           onLongPress: hasActiveProfile
-              ? () => _showNoteEditor(
+              ? () => showNoteEditorSheet(
                   context: context,
                   ref: ref,
                   songId: songId,
                   profileId: activeProfileId,
                   initialNote: ownText,
+                  title: 'EDYCJA NOTATKI',
+                  hint: 'Twoja notatka do tego utworu…',
                 )
               : null,
           // Centered vertically with 16 px horizontal margins; the list only
@@ -92,155 +93,6 @@ class MusicianNotesView extends ConsumerWidget {
       },
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, stack) => Center(child: Text('Błąd: $error')),
-    );
-  }
-}
-
-/// Opens the note edit sheet: a multi-line field prefilled with the active
-/// profile's note plus Cancel / Save buttons. Saving writes through
-/// `saveMusicianNoteProvider` into the `musician_notes` table.
-Future<void> _showNoteEditor({
-  required BuildContext context,
-  required WidgetRef ref,
-  required String songId,
-  required String profileId,
-  required String initialNote,
-}) async {
-  HapticFeedback.mediumImpact();
-
-  // The controller lives in [_NoteEditorSheetState] (disposed with the
-  // sheet's state, i.e. after the exit animation) — disposing it here in a
-  // `finally` would race the animation and crash with "TextEditingController
-  // was used after being disposed".
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: const Color(0xFF1A1A1A),
-    builder: (sheetContext) => Padding(
-      // Lift the sheet above the keyboard.
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
-      ),
-      child: _NoteEditorSheet(
-        initialNote: initialNote,
-        onCancel: () => Navigator.of(sheetContext).pop(),
-        onSave: (note) async {
-          final trimmed = note.trim();
-          if (trimmed.isEmpty && initialNote.trim().isEmpty) {
-            Navigator.of(sheetContext).pop();
-            return;
-          }
-          await ref
-              .read(saveMusicianNoteProvider.notifier)
-              .save(songId: songId, profileId: profileId, note: trimmed);
-          // The note was saved locally: share it with the active BandSync
-          // session so the other members' "Notatki zespołu" cards refresh.
-          unawaitedGuarded(
-            ref.read(noteUpdatePublisherProvider.notifier).publishOwnNote(
-              songId,
-              profileId: profileId,
-            ),
-          );
-          if (sheetContext.mounted) Navigator.of(sheetContext).pop();
-        },
-      ),
-    ),
-  );
-}
-
-/// The sheet content: multi-line note field with Anuluj / Zapisz actions.
-/// Owns its [TextEditingController] so the controller is disposed exactly
-/// when the sheet leaves the tree, after the bottom-sheet exit animation.
-class _NoteEditorSheet extends StatefulWidget {
-  final String initialNote;
-  final VoidCallback onCancel;
-  final ValueChanged<String> onSave;
-
-  const _NoteEditorSheet({
-    required this.initialNote,
-    required this.onCancel,
-    required this.onSave,
-  });
-
-  @override
-  State<_NoteEditorSheet> createState() => _NoteEditorSheetState();
-}
-
-class _NoteEditorSheetState extends State<_NoteEditorSheet> {
-  late final TextEditingController controller =
-      TextEditingController(text: widget.initialNote);
-
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'EDYCJA NOTATKI',
-              style: TextStyle(
-                color: Color(0xFFFFB74D),
-                fontSize: 14,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 1.2,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              maxLines: 6,
-              minLines: 3,
-              keyboardType: TextInputType.multiline,
-              textInputAction: TextInputAction.newline,
-              autofocus: true,
-              decoration: const InputDecoration(
-                hintText: 'Twoja notatka do tego utworu…',
-              ),
-              style: const TextStyle(
-                color: Color(0xFFEDEDED),
-                fontSize: 16,
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: widget.onCancel,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFEDEDED),
-                      side: const BorderSide(color: Color(0xFF4E4E4E)),
-                      minimumSize: const Size.fromHeight(48),
-                    ),
-                    child: const Text('Anuluj'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: () => widget.onSave(controller.text),
-                    icon: const Icon(Icons.save_outlined, size: 18),
-                    label: const Text('Zapisz'),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(48),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

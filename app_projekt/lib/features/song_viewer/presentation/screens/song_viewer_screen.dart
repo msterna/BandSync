@@ -12,7 +12,7 @@ import 'package:app_projekt/features/song_viewer/presentation/widgets/guitarist_
 import 'package:app_projekt/features/song_viewer/presentation/widgets/instrumentalist_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/sound_engineer_view.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/violinist_view.dart';
-import 'package:app_projekt/features/song_viewer/presentation/widgets/vocalist_slides_view.dart';
+import 'package:app_projekt/features/song_viewer/presentation/widgets/vocalist_stage_view.dart';
 
 /// Song viewer routed by the active musician profile role (legacy names
 /// such as "Wokalista" are accepted by the same predicates):
@@ -111,10 +111,9 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
             }
 
             if (isVocalist) {
-              return VocalistSlidesView(
-                slides: _splitSlides(song.lyrics),
-                songId: song.id,
-              );
+              // The vocalist gets the full stage view: a vertical two-page
+              // navigation (slides ↔ notes) wrapping the slide deck.
+              return VocalistStageView(song: song, activeProfile: profile);
             }
             if (MusicianRole.isDrummer(profile?.role)) {
               return DrummerView(song: song, activeProfile: profile);
@@ -278,14 +277,4 @@ class _SongViewerScreenState extends ConsumerState<SongViewerScreen> {
       ),
     );
   }
-}
-
-/// Splits raw lyrics into slides on the `---` separator, dropping empty
-/// slides. Returns an empty list when there is no usable lyrics content.
-List<String> _splitSlides(String lyrics) {
-  return lyrics
-      .split('---')
-      .map((slide) => slide.trim())
-      .where((slide) => slide.isNotEmpty)
-      .toList();
 }

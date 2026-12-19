@@ -20,6 +20,16 @@ const SystemUiMode _restoredSystemUiMode = SystemUiMode.edgeToEdge;
 /// (to check the time or battery) without permanently leaving fullscreen.
 const SystemUiMode _immersiveSystemUiMode = SystemUiMode.immersiveSticky;
 
+/// Splits raw lyrics into slides on the `---` separator, dropping empty
+/// slides. Returns an empty list when there is no usable lyrics content.
+List<String> splitSlides(String lyrics) {
+  return lyrics
+      .split('---')
+      .map((slide) => slide.trim())
+      .where((slide) => slide.isNotEmpty)
+      .toList();
+}
+
 /// Vocalist view: one slide at a time with five touch zones overlaid on top
 /// of the slide content, split vertically as 1/4 | 1/2 | 1/4.
 ///
