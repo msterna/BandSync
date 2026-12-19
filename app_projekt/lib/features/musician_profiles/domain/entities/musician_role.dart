@@ -64,6 +64,18 @@ abstract final class MusicianRole {
 
   static bool isSoundEngineer(String? role) =>
       normalize(role).contains('realizator');
+
+  /// True for roles whose stage view shows chords: Gitara (including the
+  /// legacy "Gitarzysta") and every instrument role — canonical "Instrument",
+  /// legacy "Instrumentalista" and free-form names such as "Gitara basowa",
+  /// "Pianino" or "Klawisz". Vocal, drums, violin and sound-engineer roles
+  /// never display chords. Unknown free-form names count as instrument roles,
+  /// mirroring the default branch of [viewSettingsForRole].
+  static bool displaysChords(String? role) =>
+      !isVocalist(role) &&
+      !isDrummer(role) &&
+      !isViolinist(role) &&
+      !isSoundEngineer(role);
 }
 
 /// View-visibility toggles shown in the settings screen and consumed by the

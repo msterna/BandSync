@@ -719,9 +719,16 @@ class _ChordSetCardState extends ConsumerState<_ChordSetCard> {
         const SizedBox(height: 6),
         ref.watch(allMusicianProfilesProvider).when(
           data: (profiles) {
-            if (profiles.isEmpty) {
+            // Only roles that display chords can be assigned a chord set;
+            // legacy and free-form instrument names are covered by the
+            // predicate. Stale ids of other roles (older songs) simply stay
+            // hidden — the editor must not break on them.
+            final chordProfiles = profiles
+                .where((profile) => MusicianRole.displaysChords(profile.role))
+                .toList();
+            if (chordProfiles.isEmpty) {
               return const Text(
-                'Brak profili muzyków.',
+                'Brak profili z obsługą akordów (Gitara, Instrument).',
                 style: TextStyle(color: Color(0xFFB0B0B0), fontSize: 13),
               );
             }
@@ -729,7 +736,7 @@ class _ChordSetCardState extends ConsumerState<_ChordSetCard> {
               spacing: 8,
               runSpacing: 4,
               children: [
-                for (final profile in profiles)
+                for (final profile in chordProfiles)
                   FilterChip(
                     label: Text(
                       '${profile.name} '
