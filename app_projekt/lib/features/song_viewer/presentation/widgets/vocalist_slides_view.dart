@@ -241,8 +241,8 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
                   color: const Color(0xFFFFFFFF),
                   // AUTO mode fits both dimensions against the shrunken area.
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 1,
-                    vertical: 1,
+                    horizontal: 5,
+                    vertical: 5,
                   ),
                   bottomReserve: bottomReserve,
                   alignment: LyricsAlignment.center,
