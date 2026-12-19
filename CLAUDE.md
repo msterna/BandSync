@@ -40,4 +40,5 @@
 - Przy debugowaniu testów uruchamiaj pojedynczy plik testowy (flutter test ścieżka/do_testu.dart) zamiast całego pakietu i nigdy nie wykonuj więcej niż 3 prób naprawy tego samego błędu bez zatrzymania i zapytania użytkownika.
 - Nie wykonuj nadmiarowego rozpoznania repozytorium — po przeczytaniu wskazanych w prompcie plików od razu przejdź do edycji kodu.
 - Nigdy nie odczytuj plików graficznych (`.png`, `.jpg`, `.webp`, `.ico`) narzędziem `Read`.
+- Pracuj bezpośrednio w głównym wątku (NIE uruchamiaj subagentów / Task tool).
 - Nigdy nie wykonuj `git push` bez wyraźnego polecenia użytkownika — tylko lokalne commity.
