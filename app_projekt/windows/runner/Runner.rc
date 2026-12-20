@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "io.github.msterna" "\0"
-            VALUE "FileDescription", "app_projekt" "\0"
+            VALUE "FileDescription", "BandSync" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "app_projekt" "\0"
+            VALUE "InternalName", "BandSync" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 io.github.msterna. All rights reserved." "\0"
-            VALUE "OriginalFilename", "app_projekt.exe" "\0"
-            VALUE "ProductName", "app_projekt" "\0"
+            VALUE "OriginalFilename", "BandSync.exe" "\0"
+            VALUE "ProductName", "BandSync" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
