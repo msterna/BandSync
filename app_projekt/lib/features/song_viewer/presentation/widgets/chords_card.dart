@@ -66,12 +66,27 @@ class _ChordsCardState extends ConsumerState<ChordsCard> {
     }
   }
 
-  /// Index of the chord set assigned as the default for the active profile
-  /// (`defaultProfileIds`), or the first set when none matches.
+  /// The chord sets visible to the active profile. A set with an empty
+  /// `visibleProfileIds` is unrestricted (shown to everyone); otherwise it
+  /// must list the active profile id. Sets assigned exclusively to other
+  /// musicians are hidden from this card.
+  List<ChordSetModel> get _visibleSets {
+    final profileId = widget.activeProfile?.profileId;
+    return widget.chordSets.where((set) {
+      if (set.visibleProfileIds.isEmpty) return true;
+      return profileId != null && set.visibleProfileIds.contains(profileId);
+    }).toList();
+  }
+
+  /// Index (into [_visibleSets]) of the chord set assigned as the default
+  /// for the active profile (`defaultProfileIds`), or the first visible set
+  /// when none matches.
   int _initialSetIndex() {
     final profileId = widget.activeProfile?.profileId;
     if (profileId == null) return 0;
-    final index = widget.chordSets.indexWhere(
+    final visible = _visibleSets;
+    if (visible.isEmpty) return 0;
+    final index = visible.indexWhere(
       (set) => set.defaultProfileIds.contains(profileId),
     );
     return index < 0 ? 0 : index;
@@ -79,9 +94,9 @@ class _ChordsCardState extends ConsumerState<ChordsCard> {
 
   @override
   Widget build(BuildContext context) {
-    final sets = widget.chordSets;
+    final sets = _visibleSets;
 
-    if (sets.isEmpty) {
+    if (widget.chordSets.isEmpty) {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
@@ -114,6 +129,42 @@ class _ChordsCardState extends ConsumerState<ChordsCard> {
               TextButton(
                 onPressed: null,
                 child: Text('Dodaj akordy w Edytorze'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Chord sets exist, but none is visible for the active profile: show a
+    // readable empty state instead of leaking another musician's sets.
+    if (sets.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.music_note_outlined,
+                size: 48,
+                color: Color(0xFFB0B0B0),
+              ),
+              SizedBox(height: 16),
+              Text(
+                'Brak zestawów akordów przypisanych do tego profilu',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Color(0xFFEDEDED),
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              SizedBox(height: 8),
+              Text(
+                'Ten utwór ma akordy, ale żaden zestaw nie jest wyświetlany dla tego profilu.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Color(0xFFB0B0B0), fontSize: 14),
               ),
             ],
           ),
