@@ -14,6 +14,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.1.18",
+          "buildVersion": "18",
+          "date": "2026-12-20T12:28:09+00:00",
+          "localizedDescription": "Ulepszenia zestawów akordów (Gitara i Instrument):\n- Widoczność i wybór domyślnego zestawu per profil: dodano sekcję 'Wyświetlaj dla' (określającą, na ekranach których muzyków zestaw ma być widoczny) oraz uproszczono sekcję 'Domyślny dla' (wzajemnie wykluczający się wybór per profil, bez zbędnego globalnego przycisku Radio).\n- Widok sceniczny (Gitara / Instrument): karta akordów filtruje teraz zestawy wyłącznie do przypisanych aktywnemu profilowi, otwierając domyślny zestaw jako pierwszy i umożliwiając przełączanie pomiędzy wieloma zestawami przypisanymi do danego muzyka.\n- Edytor utworów: naprawiono błąd, przez który zmiana tonacji lub treści akordów resetowała zaznaczone wcześniej profile w zestawie.",
+          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.18/BandSync.ipa",
+          "size": 10158869
+        },
+        {
           "version": "0.1.17",
           "buildVersion": "17",
           "date": "2026-12-19T22:40:28+00:00",
