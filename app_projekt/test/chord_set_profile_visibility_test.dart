@@ -8,8 +8,9 @@
 // 3. Two or more visible sets: the set marked as the default for the active
 //    profile (`defaultProfileIds`) opens first, and the visible sets can be
 //    switched between via the chips.
-// 4. A set with an empty `visibleProfileIds` is unrestricted and visible to
-//    every profile.
+// 4. A set with an empty `visibleProfileIds` is assigned to nobody and is
+//    hidden from every profile (strict rule: only an explicit assignment
+//    makes a set visible).
 //
 // The three states are exercised on both the Gitara and the Instrument role,
 // since both layouts share `ChordsCard`.
@@ -39,8 +40,9 @@ SongModel _song() {
 }
 
 /// A chord set with distinct [chords] content so the test can assert which
-/// one is rendered. An empty [visible] list means "no restriction" (shown to
-/// everyone); [defaults] marks the set as the default for those profiles.
+/// one is rendered. An empty [visible] list means "assigned to nobody" (hidden
+/// from every profile); [defaults] marks the set as the default for those
+/// profiles.
 ChordSetModel _set({
   required String key,
   required String chords,
@@ -213,7 +215,7 @@ void main() {
     );
 
     testWidgets(
-      'an unrestricted set (empty visibleProfileIds) is shown to everyone',
+      'an unassigned set (empty visibleProfileIds) is hidden from everyone',
       (tester) async {
         final gitara = MusicianProfileEntity.newProfile(
           role: 'Gitara',
@@ -226,13 +228,18 @@ void main() {
         await _pump(
           tester,
           _roleView('Gitara', gitara, [
-            // Empty visibleProfileIds → no restriction.
-            _set(key: 'C', chords: 'CHORDS_ALL'),
+            // Empty visibleProfileIds → assigned to nobody.
+            _set(key: 'C', chords: 'CHORDS_UNASSIGNED'),
             _set(key: 'D', chords: 'CHORDS_B', visible: [instrument.profileId]),
           ]),
         );
 
-        expect(find.text('CHORDS_ALL'), findsOneWidget);
+        // Neither set is assigned to Gitara → per-profile empty state.
+        expect(
+          find.text('Brak zestawów akordów przypisanych do tego profilu'),
+          findsOneWidget,
+        );
+        expect(find.text('CHORDS_UNASSIGNED'), findsNothing);
         expect(find.text('CHORDS_B'), findsNothing);
       },
     );

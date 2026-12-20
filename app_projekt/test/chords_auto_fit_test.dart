@@ -57,6 +57,7 @@ ChordSetModel _chordSet(MusicianProfileEntity profile) {
     capo: 2,
     chords: _longChordLine,
     isDefault: true,
+    visibleProfileIds: [profile.profileId],
     defaultProfileIds: [profile.profileId],
   );
 }
@@ -140,6 +141,7 @@ ChordSetModel _portraitChordSet(MusicianProfileEntity profile) {
     capo: 2,
     chords: _portraitChordLine,
     isDefault: true,
+    visibleProfileIds: [profile.profileId],
     defaultProfileIds: [profile.profileId],
   );
 }
@@ -539,6 +541,7 @@ void main() {
         capo: 2,
         chords: chords,
         isDefault: true,
+        visibleProfileIds: [profile.profileId],
         defaultProfileIds: [profile.profileId],
       );
     }
@@ -752,6 +755,7 @@ void main() {
               capo: 2,
               chords: _portraitFitChordLine,
               isDefault: true,
+              visibleProfileIds: [profile.profileId],
               defaultProfileIds: [profile.profileId],
             ),
           ],
@@ -804,6 +808,7 @@ void main() {
               capo: 2,
               chords: _portraitChordLine,
               isDefault: true,
+              visibleProfileIds: [profile.profileId],
               defaultProfileIds: [profile.profileId],
             ),
           ],
@@ -852,6 +857,7 @@ void main() {
               capo: 2,
               chords: _veryLongChordLine,
               isDefault: true,
+              visibleProfileIds: [profile.profileId],
               defaultProfileIds: [profile.profileId],
             ),
           ],

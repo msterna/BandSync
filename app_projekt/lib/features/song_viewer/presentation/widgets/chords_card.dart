@@ -66,16 +66,16 @@ class _ChordsCardState extends ConsumerState<ChordsCard> {
     }
   }
 
-  /// The chord sets visible to the active profile. A set with an empty
-  /// `visibleProfileIds` is unrestricted (shown to everyone); otherwise it
-  /// must list the active profile id. Sets assigned exclusively to other
-  /// musicians are hidden from this card.
+  /// The chord sets visible to the active profile. A set is shown only when it
+  /// explicitly lists the active profile id in `visibleProfileIds`; a set
+  /// assigned to nobody (empty list) is hidden from every profile, as are sets
+  /// assigned exclusively to other musicians.
   List<ChordSetModel> get _visibleSets {
     final profileId = widget.activeProfile?.profileId;
-    return widget.chordSets.where((set) {
-      if (set.visibleProfileIds.isEmpty) return true;
-      return profileId != null && set.visibleProfileIds.contains(profileId);
-    }).toList();
+    if (profileId == null) return const [];
+    return widget.chordSets
+        .where((set) => set.visibleProfileIds.contains(profileId))
+        .toList();
   }
 
   /// Index (into [_visibleSets]) of the chord set assigned as the default

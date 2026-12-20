@@ -68,6 +68,7 @@ ChordSetModel _chordSet(MusicianProfileEntity profile) {
     capo: 2,
     chords: _longChordLine,
     isDefault: true,
+    visibleProfileIds: [profile.profileId],
     defaultProfileIds: [profile.profileId],
   );
 }
