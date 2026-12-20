@@ -748,6 +748,18 @@ class $ChordSetsTable extends ChordSets
         requiredDuringInsert: false,
         defaultValue: const Constant('[]'),
       );
+  static const VerificationMeta _visibleProfileIdsMeta = const VerificationMeta(
+    'visibleProfileIds',
+  );
+  @override
+  late final GeneratedColumn<String> visibleProfileIds =
+      GeneratedColumn<String>(
+        'visible_profile_ids',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   @override
   List<GeneratedColumn> get $columns => [
     songId,
@@ -756,6 +768,7 @@ class $ChordSetsTable extends ChordSets
     chords,
     isDefault,
     defaultProfileIds,
+    visibleProfileIds,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -818,6 +831,15 @@ class $ChordSetsTable extends ChordSets
         ),
       );
     }
+    if (data.containsKey('visible_profile_ids')) {
+      context.handle(
+        _visibleProfileIdsMeta,
+        visibleProfileIds.isAcceptableOrUnknown(
+          data['visible_profile_ids']!,
+          _visibleProfileIdsMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -851,6 +873,10 @@ class $ChordSetsTable extends ChordSets
         DriftSqlType.string,
         data['${effectivePrefix}default_profile_ids'],
       )!,
+      visibleProfileIds: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}visible_profile_ids'],
+      ),
     );
   }
 
@@ -867,6 +893,7 @@ class ChordSet extends DataClass implements Insertable<ChordSet> {
   final String chords;
   final bool isDefault;
   final String defaultProfileIds;
+  final String? visibleProfileIds;
   const ChordSet({
     required this.songId,
     required this.key,
@@ -874,6 +901,7 @@ class ChordSet extends DataClass implements Insertable<ChordSet> {
     required this.chords,
     required this.isDefault,
     required this.defaultProfileIds,
+    this.visibleProfileIds,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -884,6 +912,9 @@ class ChordSet extends DataClass implements Insertable<ChordSet> {
     map['chords'] = Variable<String>(chords);
     map['is_default'] = Variable<bool>(isDefault);
     map['default_profile_ids'] = Variable<String>(defaultProfileIds);
+    if (!nullToAbsent || visibleProfileIds != null) {
+      map['visible_profile_ids'] = Variable<String>(visibleProfileIds);
+    }
     return map;
   }
 
@@ -895,6 +926,9 @@ class ChordSet extends DataClass implements Insertable<ChordSet> {
       chords: Value(chords),
       isDefault: Value(isDefault),
       defaultProfileIds: Value(defaultProfileIds),
+      visibleProfileIds: visibleProfileIds == null && nullToAbsent
+          ? const Value.absent()
+          : Value(visibleProfileIds),
     );
   }
 
@@ -910,6 +944,9 @@ class ChordSet extends DataClass implements Insertable<ChordSet> {
       chords: serializer.fromJson<String>(json['chords']),
       isDefault: serializer.fromJson<bool>(json['isDefault']),
       defaultProfileIds: serializer.fromJson<String>(json['defaultProfileIds']),
+      visibleProfileIds: serializer.fromJson<String?>(
+        json['visibleProfileIds'],
+      ),
     );
   }
   @override
@@ -922,6 +959,7 @@ class ChordSet extends DataClass implements Insertable<ChordSet> {
       'chords': serializer.toJson<String>(chords),
       'isDefault': serializer.toJson<bool>(isDefault),
       'defaultProfileIds': serializer.toJson<String>(defaultProfileIds),
+      'visibleProfileIds': serializer.toJson<String?>(visibleProfileIds),
     };
   }
 
@@ -932,6 +970,7 @@ class ChordSet extends DataClass implements Insertable<ChordSet> {
     String? chords,
     bool? isDefault,
     String? defaultProfileIds,
+    Value<String?> visibleProfileIds = const Value.absent(),
   }) => ChordSet(
     songId: songId ?? this.songId,
     key: key ?? this.key,
@@ -939,6 +978,9 @@ class ChordSet extends DataClass implements Insertable<ChordSet> {
     chords: chords ?? this.chords,
     isDefault: isDefault ?? this.isDefault,
     defaultProfileIds: defaultProfileIds ?? this.defaultProfileIds,
+    visibleProfileIds: visibleProfileIds.present
+        ? visibleProfileIds.value
+        : this.visibleProfileIds,
   );
   ChordSet copyWithCompanion(ChordSetsCompanion data) {
     return ChordSet(
@@ -950,6 +992,9 @@ class ChordSet extends DataClass implements Insertable<ChordSet> {
       defaultProfileIds: data.defaultProfileIds.present
           ? data.defaultProfileIds.value
           : this.defaultProfileIds,
+      visibleProfileIds: data.visibleProfileIds.present
+          ? data.visibleProfileIds.value
+          : this.visibleProfileIds,
     );
   }
 
@@ -961,14 +1006,22 @@ class ChordSet extends DataClass implements Insertable<ChordSet> {
           ..write('capo: $capo, ')
           ..write('chords: $chords, ')
           ..write('isDefault: $isDefault, ')
-          ..write('defaultProfileIds: $defaultProfileIds')
+          ..write('defaultProfileIds: $defaultProfileIds, ')
+          ..write('visibleProfileIds: $visibleProfileIds')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(songId, key, capo, chords, isDefault, defaultProfileIds);
+  int get hashCode => Object.hash(
+    songId,
+    key,
+    capo,
+    chords,
+    isDefault,
+    defaultProfileIds,
+    visibleProfileIds,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -978,7 +1031,8 @@ class ChordSet extends DataClass implements Insertable<ChordSet> {
           other.capo == this.capo &&
           other.chords == this.chords &&
           other.isDefault == this.isDefault &&
-          other.defaultProfileIds == this.defaultProfileIds);
+          other.defaultProfileIds == this.defaultProfileIds &&
+          other.visibleProfileIds == this.visibleProfileIds);
 }
 
 class ChordSetsCompanion extends UpdateCompanion<ChordSet> {
@@ -988,6 +1042,7 @@ class ChordSetsCompanion extends UpdateCompanion<ChordSet> {
   final Value<String> chords;
   final Value<bool> isDefault;
   final Value<String> defaultProfileIds;
+  final Value<String?> visibleProfileIds;
   final Value<int> rowid;
   const ChordSetsCompanion({
     this.songId = const Value.absent(),
@@ -996,6 +1051,7 @@ class ChordSetsCompanion extends UpdateCompanion<ChordSet> {
     this.chords = const Value.absent(),
     this.isDefault = const Value.absent(),
     this.defaultProfileIds = const Value.absent(),
+    this.visibleProfileIds = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ChordSetsCompanion.insert({
@@ -1005,6 +1061,7 @@ class ChordSetsCompanion extends UpdateCompanion<ChordSet> {
     required String chords,
     required bool isDefault,
     this.defaultProfileIds = const Value.absent(),
+    this.visibleProfileIds = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : songId = Value(songId),
        key = Value(key),
@@ -1018,6 +1075,7 @@ class ChordSetsCompanion extends UpdateCompanion<ChordSet> {
     Expression<String>? chords,
     Expression<bool>? isDefault,
     Expression<String>? defaultProfileIds,
+    Expression<String>? visibleProfileIds,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1027,6 +1085,7 @@ class ChordSetsCompanion extends UpdateCompanion<ChordSet> {
       if (chords != null) 'chords': chords,
       if (isDefault != null) 'is_default': isDefault,
       if (defaultProfileIds != null) 'default_profile_ids': defaultProfileIds,
+      if (visibleProfileIds != null) 'visible_profile_ids': visibleProfileIds,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1038,6 +1097,7 @@ class ChordSetsCompanion extends UpdateCompanion<ChordSet> {
     Value<String>? chords,
     Value<bool>? isDefault,
     Value<String>? defaultProfileIds,
+    Value<String?>? visibleProfileIds,
     Value<int>? rowid,
   }) {
     return ChordSetsCompanion(
@@ -1047,6 +1107,7 @@ class ChordSetsCompanion extends UpdateCompanion<ChordSet> {
       chords: chords ?? this.chords,
       isDefault: isDefault ?? this.isDefault,
       defaultProfileIds: defaultProfileIds ?? this.defaultProfileIds,
+      visibleProfileIds: visibleProfileIds ?? this.visibleProfileIds,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1072,6 +1133,9 @@ class ChordSetsCompanion extends UpdateCompanion<ChordSet> {
     if (defaultProfileIds.present) {
       map['default_profile_ids'] = Variable<String>(defaultProfileIds.value);
     }
+    if (visibleProfileIds.present) {
+      map['visible_profile_ids'] = Variable<String>(visibleProfileIds.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1087,6 +1151,7 @@ class ChordSetsCompanion extends UpdateCompanion<ChordSet> {
           ..write('chords: $chords, ')
           ..write('isDefault: $isDefault, ')
           ..write('defaultProfileIds: $defaultProfileIds, ')
+          ..write('visibleProfileIds: $visibleProfileIds, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -2844,6 +2909,7 @@ typedef $$ChordSetsTableCreateCompanionBuilder = ChordSetsCompanion Function({
   required String chords,
   required bool isDefault,
   Value<String> defaultProfileIds,
+  Value<String?> visibleProfileIds,
   Value<int> rowid,
 });
 typedef $$ChordSetsTableUpdateCompanionBuilder = ChordSetsCompanion Function({
@@ -2853,6 +2919,7 @@ typedef $$ChordSetsTableUpdateCompanionBuilder = ChordSetsCompanion Function({
   Value<String> chords,
   Value<bool> isDefault,
   Value<String> defaultProfileIds,
+  Value<String?> visibleProfileIds,
   Value<int> rowid,
 });
 
@@ -2909,6 +2976,11 @@ class $$ChordSetsTableFilterComposer
 
   ColumnFilters<String> get defaultProfileIds => $composableBuilder(
     column: $table.defaultProfileIds,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get visibleProfileIds => $composableBuilder(
+    column: $table.visibleProfileIds,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2970,6 +3042,11 @@ class $$ChordSetsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get visibleProfileIds => $composableBuilder(
+    column: $table.visibleProfileIds,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$SongsTableOrderingComposer get songId {
     final $$SongsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -3017,6 +3094,11 @@ class $$ChordSetsTableAnnotationComposer
 
   GeneratedColumn<String> get defaultProfileIds => $composableBuilder(
     column: $table.defaultProfileIds,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get visibleProfileIds => $composableBuilder(
+    column: $table.visibleProfileIds,
     builder: (column) => column,
   );
 
@@ -3078,6 +3160,7 @@ class $$ChordSetsTableTableManager
                 Value<String> chords = const Value.absent(),
                 Value<bool> isDefault = const Value.absent(),
                 Value<String> defaultProfileIds = const Value.absent(),
+                Value<String?> visibleProfileIds = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChordSetsCompanion(
                 songId: songId,
@@ -3086,6 +3169,7 @@ class $$ChordSetsTableTableManager
                 chords: chords,
                 isDefault: isDefault,
                 defaultProfileIds: defaultProfileIds,
+                visibleProfileIds: visibleProfileIds,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -3096,6 +3180,7 @@ class $$ChordSetsTableTableManager
                 required String chords,
                 required bool isDefault,
                 Value<String> defaultProfileIds = const Value.absent(),
+                Value<String?> visibleProfileIds = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChordSetsCompanion.insert(
                 songId: songId,
@@ -3104,6 +3189,7 @@ class $$ChordSetsTableTableManager
                 chords: chords,
                 isDefault: isDefault,
                 defaultProfileIds: defaultProfileIds,
+                visibleProfileIds: visibleProfileIds,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

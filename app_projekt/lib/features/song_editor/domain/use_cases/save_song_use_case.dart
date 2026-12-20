@@ -13,13 +13,18 @@ class ChordSetDraft {
   /// Musician profile ids for which this chord set opens as the default.
   List<String> defaultProfileIds;
 
+  /// Musician profile ids on whose screens this chord set is visible at all.
+  List<String> visibleProfileIds;
+
   ChordSetDraft({
     this.key = '',
     this.capo = 0,
     this.chords = '',
     this.isDefault = false,
     List<String>? defaultProfileIds,
-  }) : defaultProfileIds = defaultProfileIds ?? [];
+    List<String>? visibleProfileIds,
+  })  : defaultProfileIds = defaultProfileIds ?? [],
+        visibleProfileIds = visibleProfileIds ?? [];
 
   factory ChordSetDraft.fromModel(ChordSetModel model) => ChordSetDraft(
     key: model.key,
@@ -27,6 +32,24 @@ class ChordSetDraft {
     chords: model.chords,
     isDefault: model.isDefault,
     defaultProfileIds: [...model.defaultProfileIds],
+    visibleProfileIds: [...model.visibleProfileIds],
+  );
+
+  /// A copy of this draft with the given fields replaced.
+  ChordSetDraft copyWith({
+    String? key,
+    int? capo,
+    String? chords,
+    bool? isDefault,
+    List<String>? defaultProfileIds,
+    List<String>? visibleProfileIds,
+  }) => ChordSetDraft(
+    key: key ?? this.key,
+    capo: capo ?? this.capo,
+    chords: chords ?? this.chords,
+    isDefault: isDefault ?? this.isDefault,
+    defaultProfileIds: defaultProfileIds ?? [...this.defaultProfileIds],
+    visibleProfileIds: visibleProfileIds ?? [...this.visibleProfileIds],
   );
 }
 
@@ -143,6 +166,7 @@ class SaveSongUseCase {
             chords: draft.chords,
             isDefault: draft.isDefault,
             defaultProfileIds: draft.defaultProfileIds,
+            visibleProfileIds: draft.visibleProfileIds,
           ),
         )
         .toList();
@@ -175,17 +199,7 @@ class SaveSongUseCase {
 
     if (chordSets.any((c) => c.isDefault)) return chordSets;
 
-    final copy = chordSets
-        .map(
-          (c) => ChordSetDraft(
-            key: c.key,
-            capo: c.capo,
-            chords: c.chords,
-            isDefault: false,
-            defaultProfileIds: [...c.defaultProfileIds],
-          ),
-        )
-        .toList();
+    final copy = chordSets.map((c) => c.copyWith(isDefault: false)).toList();
     copy.first.isDefault = true;
     return copy;
   }

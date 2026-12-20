@@ -85,16 +85,23 @@ class SongEditorRepositoryImpl implements SongEditorRepository {
         tags: tags.map((t) => t.tag).toList(),
         chordSets: chordSets
             .map(
-              (c) => ChordSetModel(
-                songId: c.songId,
-                key: c.key,
-                capo: c.capo,
-                chords: c.chords,
-                isDefault: c.isDefault,
-                defaultProfileIds: ChordSetModel.decodeDefaultProfileIds(
+              (c) {
+                final defaultIds = ChordSetModel.decodeDefaultProfileIds(
                   c.defaultProfileIds,
-                ),
-              ),
+                );
+                return ChordSetModel(
+                  songId: c.songId,
+                  key: c.key,
+                  capo: c.capo,
+                  chords: c.chords,
+                  isDefault: c.isDefault,
+                  defaultProfileIds: defaultIds,
+                  visibleProfileIds: ChordSetModel.resolveVisibleProfileIds(
+                    c.visibleProfileIds,
+                    defaultIds,
+                  ),
+                );
+              },
             )
             .toList(),
       );
@@ -168,6 +175,9 @@ class SongEditorRepositoryImpl implements SongEditorRepository {
               isDefault: Value(chordSet.isDefault),
               defaultProfileIds: Value(
                 jsonEncode(chordSet.defaultProfileIds),
+              ),
+              visibleProfileIds: Value(
+                jsonEncode(chordSet.visibleProfileIds),
               ),
             ),
           );

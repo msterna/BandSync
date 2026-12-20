@@ -1,9 +1,10 @@
 // Regression tests for the chord-set profile assignment list:
 //
-// 1. "Domyślny zestaw dla profili" offers only profiles whose role displays
-//    chords (Gitara and every instrument role, including the legacy names
-//    "Gitarzysta" / "Instrumentalista"); Wokal, Perkusja, Skrzypce and
-//    Realizator profiles are hidden.
+// 1. Both profile sections ("Wyświetlaj dla" and "Domyślny dla") offer only
+//    profiles whose role displays chords (Gitara and every instrument role,
+//    including the legacy names "Gitarzysta" / "Instrumentalista"); Wokal,
+//    Perkusja, Skrzypce and Realizator profiles are hidden. Each offered
+//    profile therefore appears twice (once per section).
 // 2. Empty state: when no chord-capable profile exists the section shows a
 //    readable hint instead of an empty chip row.
 // 3. Backward compatibility: a song whose chord set already references a
@@ -121,13 +122,14 @@ void main() {
         await openNewSongEditor(tester);
         await addChordSet(tester);
 
-        // Chord-capable roles are offered; legacy names normalized.
-        expect(find.text('Gitara A (Gitara)'), findsOneWidget);
-        expect(find.text('Instrument B (Instrument)'), findsOneWidget);
-        expect(find.text('Legacy G (Gitara)'), findsOneWidget);
-        expect(find.text('Legacy I (Instrument)'), findsOneWidget);
+        // Chord-capable roles are offered in both sections (hence twice);
+        // legacy names normalized.
+        expect(find.text('Gitara A (Gitara)'), findsNWidgets(2));
+        expect(find.text('Instrument B (Instrument)'), findsNWidgets(2));
+        expect(find.text('Legacy G (Gitara)'), findsNWidgets(2));
+        expect(find.text('Legacy I (Instrument)'), findsNWidgets(2));
 
-        // Roles without a chord view stay hidden.
+        // Roles without a chord view stay hidden in both sections.
         expect(find.text('Wokal C (Wokal)'), findsNothing);
         expect(find.text('Perkusja D (Perkusja)'), findsNothing);
         expect(find.text('Skrzypce E (Skrzypce)'), findsNothing);
@@ -229,11 +231,13 @@ void main() {
           await tester.pump(const Duration(milliseconds: 100));
         }
 
-        // The editor opened with the chord set loaded; the stale vocal id is
-        // not offered as a chip and did not break the screen.
+        // The editor opened with the chord set loaded; both profile sections
+        // are present, the stale vocal id is not offered as a chip and did
+        // not break the screen.
         expect(find.text('Edytor utworu'), findsOneWidget);
-        expect(find.text('Domyślny zestaw dla profili'), findsOneWidget);
-        expect(find.text('Gitara A (Gitara)'), findsOneWidget);
+        expect(find.text('Wyświetlaj dla:'), findsOneWidget);
+        expect(find.text('Domyślny dla:'), findsOneWidget);
+        expect(find.text('Gitara A (Gitara)'), findsNWidgets(2));
         expect(find.text('Wokal C (Wokal)'), findsNothing);
 
         await database.close();

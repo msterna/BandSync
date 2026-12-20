@@ -197,42 +197,75 @@ class SongEditorNotifier extends AsyncNotifier<SongEditorState> {
     );
   }
 
-  void setChordSetDefault(int index) {
+  /// Toggles a musician profile in the chord set's `defaultProfileIds`
+  /// ("Domyślny dla"). The choice is mutually exclusive per profile across
+  /// the whole song: marking a profile as default here removes it from every
+  /// other set, and the profile is also added to this set's visibility list
+  /// (a default set must be visible for that profile).
+  void toggleChordSetProfile(int index, String profileId) {
     final current = _current!;
-    final chordSets = current.chordSets
-        .asMap()
-        .entries
-        .map(
-          (e) => ChordSetDraft(
-            key: e.value.key,
-            capo: e.value.capo,
-            chords: e.value.chords,
-            isDefault: e.key == index,
-            defaultProfileIds: e.value.defaultProfileIds,
+    final chordSets = <ChordSetDraft>[];
+    for (var i = 0; i < current.chordSets.length; i++) {
+      final draft = current.chordSets[i];
+      if (i != index) {
+        // Mutual exclusion: the profile stops being default elsewhere.
+        if (draft.defaultProfileIds.contains(profileId)) {
+          chordSets.add(
+            draft.copyWith(
+              defaultProfileIds: draft.defaultProfileIds
+                  .where((id) => id != profileId)
+                  .toList(),
+            ),
+          );
+        } else {
+          chordSets.add(draft);
+        }
+      } else if (draft.defaultProfileIds.contains(profileId)) {
+        chordSets.add(
+          draft.copyWith(
+            defaultProfileIds: draft.defaultProfileIds
+                .where((id) => id != profileId)
+                .toList(),
           ),
-        )
-        .toList();
+        );
+      } else {
+        chordSets.add(
+          draft.copyWith(
+            defaultProfileIds: [...draft.defaultProfileIds, profileId],
+            visibleProfileIds: draft.visibleProfileIds.contains(profileId)
+                ? draft.visibleProfileIds
+                : [...draft.visibleProfileIds, profileId],
+          ),
+        );
+      }
+    }
     state = AsyncData(
       current.copyWith(chordSets: chordSets, hasUnsavedChanges: true),
     );
   }
 
-  /// Toggles a musician profile in the chord set's `defaultProfileIds`.
-  void toggleChordSetProfile(int index, String profileId) {
+  /// Toggles a musician profile in the chord set's `visibleProfileIds`
+  /// ("Wyświetlaj dla"). Unlike per-profile defaults, a profile may be
+  /// visible in several sets at once. Hiding the set from a profile also
+  /// revokes its default status there, so a set is never default for a
+  /// profile it is not visible to.
+  void toggleChordSetVisibleProfile(int index, String profileId) {
     final current = _current!;
-    final chordSets = current.chordSets.toList();
+    final chordSets = List.of(current.chordSets);
     final draft = chordSets[index];
-    final profileIds = List.of(draft.defaultProfileIds);
-    if (!profileIds.remove(profileId)) {
-      profileIds.add(profileId);
+    final visibleIds = List.of(draft.visibleProfileIds);
+    if (!visibleIds.remove(profileId)) {
+      visibleIds.add(profileId);
+      chordSets[index] = draft.copyWith(visibleProfileIds: visibleIds);
+    } else {
+      final defaultIds = draft.defaultProfileIds.contains(profileId)
+          ? draft.defaultProfileIds.where((id) => id != profileId).toList()
+          : draft.defaultProfileIds;
+      chordSets[index] = draft.copyWith(
+        visibleProfileIds: visibleIds,
+        defaultProfileIds: defaultIds,
+      );
     }
-    chordSets[index] = ChordSetDraft(
-      key: draft.key,
-      capo: draft.capo,
-      chords: draft.chords,
-      isDefault: draft.isDefault,
-      defaultProfileIds: profileIds,
-    );
     state = AsyncData(
       current.copyWith(chordSets: chordSets, hasUnsavedChanges: true),
     );

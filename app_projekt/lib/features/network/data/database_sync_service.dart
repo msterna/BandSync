@@ -82,15 +82,21 @@ class DatabaseSyncService {
     }
     final chordSetsBySong = <String, List<SyncChordSet>>{};
     for (final row in chordSets) {
+      final defaultIds = SyncSongBundle.decodeDefaultProfileIds(
+        row.defaultProfileIds,
+      );
+      // A null visible_profile_ids marks a legacy row: ship its default
+      // assignments as the visibility so no profile association is lost.
       chordSetsBySong.putIfAbsent(row.songId, () => []).add(
         SyncChordSet(
           key: row.key,
           capo: row.capo,
           chords: row.chords,
           isDefault: row.isDefault,
-          defaultProfileIds: SyncSongBundle.decodeDefaultProfileIds(
-            row.defaultProfileIds,
-          ),
+          defaultProfileIds: defaultIds,
+          visibleProfileIds: row.visibleProfileIds == null
+              ? defaultIds
+              : SyncSongBundle.decodeDefaultProfileIds(row.visibleProfileIds),
         ),
       );
     }
@@ -340,22 +346,42 @@ class DatabaseSyncService {
             );
       }
 
-      // Re-point chord-set default associations that reference the retired
-      // profile id, so the merged profile keeps the local default chord
-      // sets (and the next sync no longer sees divergent id lists as a
-      // content conflict).
+      // Re-point chord-set profile associations (both the per-profile
+      // defaults and the visibility lists) that reference the retired
+      // profile id, so the merged profile keeps the local chord sets (and
+      // the next sync no longer sees divergent id lists as a content
+      // conflict).
       final chordSets = await (_database.select(
         _database.chordSets,
       )).get();
       for (final set in chordSets) {
-        final ids = SyncSongBundle.decodeDefaultProfileIds(
+        final defaultIds = SyncSongBundle.decodeDefaultProfileIds(
           set.defaultProfileIds,
         );
-        if (!ids.contains(sourceProfileId)) continue;
-        final updated = <String>[];
-        for (final id in ids) {
-          final mapped = id == sourceProfileId ? targetProfileId : id;
-          if (!updated.contains(mapped)) updated.add(mapped);
+        // A null visible_profile_ids marks a legacy row whose effective
+        // visibility follows its default assignments.
+        final visibleIds = set.visibleProfileIds == null
+            ? defaultIds
+            : SyncSongBundle.decodeDefaultProfileIds(set.visibleProfileIds);
+
+        final updatedDefaults = defaultIds.contains(sourceProfileId)
+            ? _repointProfileIds(defaultIds, sourceProfileId, targetProfileId)
+            : null;
+        final updatedVisible = visibleIds.contains(sourceProfileId)
+            ? _repointProfileIds(visibleIds, sourceProfileId, targetProfileId)
+            : null;
+        if (updatedDefaults == null && updatedVisible == null) continue;
+
+        var companion = const ChordSetsCompanion();
+        if (updatedDefaults != null) {
+          companion = companion.copyWith(
+            defaultProfileIds: Value(jsonEncode(updatedDefaults)),
+          );
+        }
+        if (updatedVisible != null) {
+          companion = companion.copyWith(
+            visibleProfileIds: Value(jsonEncode(updatedVisible)),
+          );
         }
         await (_database.update(
           _database.chordSets,
@@ -364,9 +390,7 @@ class DatabaseSyncService {
               c.songId.equals(set.songId) &
               c.key.equals(set.key) &
               c.capo.equals(set.capo),
-        )).write(
-          ChordSetsCompanion(defaultProfileIds: Value(jsonEncode(updated))),
-        );
+        )).write(companion);
       }
 
       if (targetExists) {
@@ -464,6 +488,7 @@ class DatabaseSyncService {
               chords: Value(set.chords),
               isDefault: Value(set.isDefault),
               defaultProfileIds: Value(jsonEncode(set.defaultProfileIds)),
+              visibleProfileIds: Value(jsonEncode(set.visibleProfileIds)),
             ),
             mode: InsertMode.insertOrIgnore,
           );
@@ -488,6 +513,21 @@ class DatabaseSyncService {
             mode: InsertMode.insertOrIgnore,
           );
     }
+  }
+
+  /// Maps [sourceProfileId] to [targetProfileId] in a list of profile ids,
+  /// de-duplicating the result (used when two profiles are merged).
+  static List<String> _repointProfileIds(
+    List<String> ids,
+    String sourceProfileId,
+    String targetProfileId,
+  ) {
+    final updated = <String>[];
+    for (final id in ids) {
+      final mapped = id == sourceProfileId ? targetProfileId : id;
+      if (!updated.contains(mapped)) updated.add(mapped);
+    }
+    return updated;
   }
 
   /// Normalizes text for content comparison: unifies `\r\n` to `\n`, trims
@@ -547,6 +587,7 @@ class DatabaseSyncService {
               chords: Value(set.chords),
               isDefault: Value(set.isDefault),
               defaultProfileIds: Value(jsonEncode(set.defaultProfileIds)),
+              visibleProfileIds: Value(jsonEncode(set.visibleProfileIds)),
             ),
             mode: InsertMode.insertOrIgnore,
           );

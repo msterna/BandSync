@@ -157,16 +157,23 @@ class SongRepositoryImpl implements SongRepository {
   @override
   Future<List<ChordSetModel>> getChordSetsBySongId(String songId) async {
     final chordSets = await (database.select(database.chordSets)..where((c) => c.songId.equals(songId))).get();
-    return chordSets.map((c) => ChordSetModel(
-      songId: c.songId,
-      key: c.key,
-      capo: c.capo,
-      chords: c.chords,
-      isDefault: c.isDefault,
-      defaultProfileIds: ChordSetModel.decodeDefaultProfileIds(
+    return chordSets.map((c) {
+      final defaultIds = ChordSetModel.decodeDefaultProfileIds(
         c.defaultProfileIds,
-      ),
-    )).toList();
+      );
+      return ChordSetModel(
+        songId: c.songId,
+        key: c.key,
+        capo: c.capo,
+        chords: c.chords,
+        isDefault: c.isDefault,
+        defaultProfileIds: defaultIds,
+        visibleProfileIds: ChordSetModel.resolveVisibleProfileIds(
+          c.visibleProfileIds,
+          defaultIds,
+        ),
+      );
+    }).toList();
   }
 
   @override
@@ -209,6 +216,7 @@ class SongRepositoryImpl implements SongRepository {
           chords: Value(chordSet.chords),
           isDefault: Value(chordSet.isDefault),
           defaultProfileIds: Value(jsonEncode(chordSet.defaultProfileIds)),
+          visibleProfileIds: Value(jsonEncode(chordSet.visibleProfileIds)),
         ));
       }
 
@@ -259,6 +267,7 @@ class SongRepositoryImpl implements SongRepository {
           chords: Value(chordSet.chords),
           isDefault: Value(chordSet.isDefault),
           defaultProfileIds: Value(jsonEncode(chordSet.defaultProfileIds)),
+          visibleProfileIds: Value(jsonEncode(chordSet.visibleProfileIds)),
         ));
       }
 

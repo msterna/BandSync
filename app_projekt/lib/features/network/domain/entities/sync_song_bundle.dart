@@ -118,6 +118,7 @@ class SyncChordSet {
     required this.chords,
     required this.isDefault,
     this.defaultProfileIds = const [],
+    this.visibleProfileIds = const [],
   });
 
   final String key;
@@ -126,32 +127,49 @@ class SyncChordSet {
   final bool isDefault;
   final List<String> defaultProfileIds;
 
+  /// Musician profile ids on whose screens this chord set is visible at all.
+  final List<String> visibleProfileIds;
+
   Map<String, dynamic> toStorageMap() => {
     'key': key,
     'capo': capo,
     'chords': chords,
     'isDefault': isDefault,
     'defaultProfileIds': defaultProfileIds,
+    'visibleProfileIds': visibleProfileIds,
   };
 
-  /// Map with `defaultProfileIds` already decoded, used for comparisons.
+  /// Map with the profile-id lists already decoded and sorted, used for
+  /// content comparisons.
   Map<String, dynamic> toCanonicalMap() => {
     'key': key,
     'capo': capo,
     'chords': chords,
     'isDefault': isDefault,
     'defaultProfileIds': [...defaultProfileIds]..sort(),
+    'visibleProfileIds': [...visibleProfileIds]..sort(),
   };
 
-  static SyncChordSet fromMap(Map<String, dynamic> map) => SyncChordSet(
-    key: map['key'] as String? ?? '',
-    capo: (map['capo'] as num?)?.toInt() ?? 0,
-    chords: map['chords'] as String? ?? '',
-    isDefault: map['isDefault'] == true,
-    defaultProfileIds: SyncSongBundle.decodeDefaultProfileIds(
+  static SyncChordSet fromMap(Map<String, dynamic> map) {
+    final defaultIds = SyncSongBundle.decodeDefaultProfileIds(
       map['defaultProfileIds'],
-    ),
-  );
+    );
+    // A missing key marks a payload from an older app version (the field did
+    // not exist yet): fall back to the default profile assignments, mirroring
+    // the database's NULL-legacy semantics. A present-but-empty list is an
+    // explicit "no restriction" and is kept as-is.
+    final visibleIds = map.containsKey('visibleProfileIds')
+        ? SyncSongBundle.decodeDefaultProfileIds(map['visibleProfileIds'])
+        : List.of(defaultIds);
+    return SyncChordSet(
+      key: map['key'] as String? ?? '',
+      capo: (map['capo'] as num?)?.toInt() ?? 0,
+      chords: map['chords'] as String? ?? '',
+      isDefault: map['isDefault'] == true,
+      defaultProfileIds: defaultIds,
+      visibleProfileIds: visibleIds,
+    );
+  }
 }
 
 /// One musician profile as exchanged during database sync.

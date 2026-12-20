@@ -27,7 +27,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? open_connection.openConnection());
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration {
@@ -44,6 +44,11 @@ class AppDatabase extends _$AppDatabase {
         if (from < 3) {
           // v3: chord sets can be assigned as default for musician profiles.
           await migrator.addColumn(chordSets, chordSets.defaultProfileIds);
+        }
+        if (from < 4) {
+          // v4: chord sets can be restricted to the screens of selected
+          // musician profiles (visibility, separate from per-profile default).
+          await migrator.addColumn(chordSets, chordSets.visibleProfileIds);
         }
       },
     );
@@ -111,6 +116,13 @@ class ChordSets extends Table {
   // the default (e.g. ["uuid-gitara-1", "uuid-gitara-2"]).
   TextColumn get defaultProfileIds =>
       text().withDefault(const Constant('[]'))();
+
+  // JSON array of musician profile ids on whose screens this chord set is
+  // visible at all (e.g. ["uuid-gitara-1"]). Nullable on purpose: `NULL`
+  // marks a legacy row that predates the column (the repositories fall back
+  // to its defaultProfileIds), while an explicit `'[]'` means "no
+  // restriction" and must not be confused with the legacy case.
+  TextColumn get visibleProfileIds => text().nullable()();
 
   @override
   Set<Column> get primaryKey => {songId, key, capo};

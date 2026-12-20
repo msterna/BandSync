@@ -204,6 +204,11 @@ class BackupService {
             defaultProfileIds: Value(
               _readNullableString(row, 'defaultProfileIds') ?? '[]',
             ),
+            // Absent in older backups: stored as NULL, which the repositories
+            // resolve to the set's defaultProfileIds (legacy fallback).
+            visibleProfileIds: Value(
+              _readNullableString(row, 'visibleProfileIds'),
+            ),
           ),
         );
       }
@@ -306,6 +311,8 @@ class BackupService {
     'chords': row.chords,
     'isDefault': row.isDefault,
     'defaultProfileIds': row.defaultProfileIds,
+    // Null for legacy rows; the import side keeps it NULL (legacy fallback).
+    'visibleProfileIds': row.visibleProfileIds,
   };
 
   static Map<String, Object?> _profileToJson(MusicianProfile row) => {

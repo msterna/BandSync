@@ -176,6 +176,9 @@ class ChordSetModel {
   /// Musician profile ids for which this chord set opens as the default.
   final List<String> defaultProfileIds;
 
+  /// Musician profile ids on whose screens this chord set is visible at all.
+  final List<String> visibleProfileIds;
+
   ChordSetModel({
     required this.songId,
     required this.key,
@@ -183,10 +186,13 @@ class ChordSetModel {
     required this.chords,
     required this.isDefault,
     List<String>? defaultProfileIds,
-  }) : defaultProfileIds = defaultProfileIds ?? const [];
+    List<String>? visibleProfileIds,
+  })  : defaultProfileIds = defaultProfileIds ?? const [],
+        visibleProfileIds = visibleProfileIds ?? const [];
 
-  /// Decodes the JSON array stored in `chord_sets.default_profile_ids`.
-  static List<String> decodeDefaultProfileIds(String? raw) {
+  /// Decodes a JSON array of profile ids from one of the `chord_sets` list
+  /// columns; anything malformed decodes to an empty list.
+  static List<String> _decodeProfileIds(String? raw) {
     if (raw == null || raw.trim().isEmpty) return const [];
     try {
       final decoded = jsonDecode(raw);
@@ -197,6 +203,25 @@ class ChordSetModel {
     }
   }
 
+  /// Decodes the JSON array stored in `chord_sets.default_profile_ids`.
+  static List<String> decodeDefaultProfileIds(String? raw) =>
+      _decodeProfileIds(raw);
+
+  /// Decodes the JSON array stored in `chord_sets.visible_profile_ids`.
+  static List<String> decodeVisibleProfileIds(String? raw) =>
+      _decodeProfileIds(raw);
+
+  /// Resolves the effective visibility list from a raw `visible_profile_ids`
+  /// column value. A `null` value marks a legacy row that predates the
+  /// column and falls back to [defaultProfileIds], so existing profile
+  /// assignments are not lost; any other value is decoded as a JSON list
+  /// (an explicit `'[]'` means "no restriction" and is kept as-is).
+  static List<String> resolveVisibleProfileIds(
+    String? raw,
+    List<String> defaultProfileIds,
+  ) =>
+      raw == null ? List.of(defaultProfileIds) : decodeVisibleProfileIds(raw);
+
   ChordSetModel copyWith({
     String? songId,
     String? key,
@@ -204,6 +229,7 @@ class ChordSetModel {
     String? chords,
     bool? isDefault,
     List<String>? defaultProfileIds,
+    List<String>? visibleProfileIds,
   }) {
     return ChordSetModel(
       songId: songId ?? this.songId,
@@ -212,6 +238,7 @@ class ChordSetModel {
       chords: chords ?? this.chords,
       isDefault: isDefault ?? this.isDefault,
       defaultProfileIds: defaultProfileIds ?? this.defaultProfileIds,
+      visibleProfileIds: visibleProfileIds ?? this.visibleProfileIds,
     );
   }
 
@@ -225,7 +252,8 @@ class ChordSetModel {
         other.capo == capo &&
         other.chords == chords &&
         other.isDefault == isDefault &&
-        _stringListEquals(other.defaultProfileIds, defaultProfileIds);
+        _stringListEquals(other.defaultProfileIds, defaultProfileIds) &&
+        _stringListEquals(other.visibleProfileIds, visibleProfileIds);
   }
 
   @override
@@ -237,6 +265,7 @@ class ChordSetModel {
       chords,
       isDefault,
       Object.hashAll(defaultProfileIds),
+      Object.hashAll(visibleProfileIds),
     );
   }
 
@@ -244,7 +273,8 @@ class ChordSetModel {
   String toString() {
     return 'ChordSetModel(songId: $songId, key: $key, capo: $capo, '
         'chords: $chords, isDefault: $isDefault, '
-        'defaultProfileIds: $defaultProfileIds)';
+        'defaultProfileIds: $defaultProfileIds, '
+        'visibleProfileIds: $visibleProfileIds)';
   }
 }
 

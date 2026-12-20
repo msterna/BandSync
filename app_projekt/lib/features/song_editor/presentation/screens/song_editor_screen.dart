@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:app_projekt/features/musician_profiles/data/providers/musician_profile_provider.dart';
+import 'package:app_projekt/features/musician_profiles/domain/entities/musician_profile_entity.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_role.dart';
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
 import 'package:app_projekt/features/song_editor/domain/use_cases/save_song_use_case.dart';
@@ -692,87 +693,123 @@ class _ChordSetCardState extends ConsumerState<_ChordSetCard> {
     super.dispose();
   }
 
+  /// Pushes the current field values to the notifier. Uses [ChordSetDraft
+  /// .copyWith] so every field not edited here — including the selected
+  /// profile lists — is preserved; rebuilding a fresh draft used to wipe
+  /// the "Domyślny dla" / "Wyświetlaj dla" selections on every keystroke.
   void _pushUpdate({int? capo}) {
     ref
         .read(songEditorProvider(widget.songId).notifier)
         .updateChordSet(
           widget.index,
-          ChordSetDraft(
+          widget.draft.copyWith(
             key: _keyController.text,
             capo: capo ?? widget.draft.capo,
             chords: _chordsController.text,
-            isDefault: widget.draft.isDefault,
           ),
         );
   }
 
-  /// Multi-select chips assigning this chord set as the default for the
-  /// picked musician profiles (`chord_sets.default_profile_ids`).
-  Widget _buildProfileAssignments(ChordSetDraft draft, bool locked) {
+  /// The two profile-assignment sections of a chord set card, offered only
+  /// for roles that display chords (Gitara, Instrument): "Wyświetlaj dla"
+  /// (visibility — a profile may be picked in several sets) and "Domyślny
+  /// dla" (per-profile default — mutually exclusive across the song's sets).
+  Widget _buildProfileSections(ChordSetDraft draft, bool locked) {
+    return ref.watch(allMusicianProfilesProvider).when(
+      data: (profiles) {
+        // Only roles that display chords can be assigned a chord set;
+        // legacy and free-form instrument names are covered by the
+        // predicate. Stale ids of other roles (older songs) simply stay
+        // hidden — the editor must not break on them.
+        final chordProfiles = profiles
+            .where((profile) => MusicianRole.displaysChords(profile.role))
+            .toList();
+        if (chordProfiles.isEmpty) {
+          return const Text(
+            'Brak profili z obsługą akordów (Gitara, Instrument).',
+            style: TextStyle(color: Color(0xFFB0B0B0), fontSize: 13),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildProfileChipSection(
+              key: const ValueKey('chord-set-profile-visibility'),
+              title: 'Wyświetlaj dla:',
+              chordProfiles: chordProfiles,
+              selectedIds: draft.visibleProfileIds,
+              locked: locked,
+              onToggle: (profileId) => ref
+                  .read(songEditorProvider(widget.songId).notifier)
+                  .toggleChordSetVisibleProfile(widget.index, profileId),
+            ),
+            const SizedBox(height: 12),
+            _buildProfileChipSection(
+              key: const ValueKey('chord-set-profile-default'),
+              title: 'Domyślny dla:',
+              chordProfiles: chordProfiles,
+              selectedIds: draft.defaultProfileIds,
+              locked: locked,
+              onToggle: (profileId) => ref
+                  .read(songEditorProvider(widget.songId).notifier)
+                  .toggleChordSetProfile(widget.index, profileId),
+            ),
+          ],
+        );
+      },
+      loading: () => const Text(
+        'Ładowanie profili…',
+        style: TextStyle(color: Color(0xFFB0B0B0), fontSize: 13),
+      ),
+      error: (error, stack) => Text(
+        'Błąd: $error',
+        style: const TextStyle(color: Color(0xFFEF5350), fontSize: 13),
+      ),
+    );
+  }
+
+  /// One labelled row of multi-select profile chips. [key] is a stable
+  /// identifier for the section (used by widget tests to target a specific
+  /// section within a chord set card).
+  Widget _buildProfileChipSection({
+    required Key key,
+    required String title,
+    required List<MusicianProfileEntity> chordProfiles,
+    required List<String> selectedIds,
+    required bool locked,
+    required ValueChanged<String> onToggle,
+  }) {
     return Column(
+      key: key,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(
-          'Domyślny zestaw dla profili',
-          style: TextStyle(color: Color(0xFFB0B0B0), fontSize: 13),
+        Text(
+          title,
+          style: const TextStyle(color: Color(0xFFB0B0B0), fontSize: 13),
         ),
         const SizedBox(height: 6),
-        ref.watch(allMusicianProfilesProvider).when(
-          data: (profiles) {
-            // Only roles that display chords can be assigned a chord set;
-            // legacy and free-form instrument names are covered by the
-            // predicate. Stale ids of other roles (older songs) simply stay
-            // hidden — the editor must not break on them.
-            final chordProfiles = profiles
-                .where((profile) => MusicianRole.displaysChords(profile.role))
-                .toList();
-            if (chordProfiles.isEmpty) {
-              return const Text(
-                'Brak profili z obsługą akordów (Gitara, Instrument).',
-                style: TextStyle(color: Color(0xFFB0B0B0), fontSize: 13),
-              );
-            }
-            return Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final profile in chordProfiles)
-                  FilterChip(
-                    label: Text(
-                      '${profile.name} '
-                      '(${MusicianRole.displayName(profile.role)})',
-                    ),
-                    selected: draft.defaultProfileIds.contains(profile.profileId),
-                    onSelected: locked
-                        ? null
-                        : (_) => ref
-                              .read(
-                                songEditorProvider(widget.songId).notifier,
-                              )
-                              .toggleChordSetProfile(
-                                widget.index,
-                                profile.profileId,
-                              ),
-                    backgroundColor: const Color(0xFF1A1A1A),
-                    selectedColor: const Color(0xFFFFB74D),
-                    labelStyle: TextStyle(
-                      color: draft.defaultProfileIds.contains(profile.profileId)
-                          ? Colors.black
-                          : const Color(0xFFEDEDED),
-                      fontSize: 13,
-                    ),
-                  ),
-              ],
-            );
-          },
-          loading: () => const Text(
-            'Ładowanie profili…',
-            style: TextStyle(color: Color(0xFFB0B0B0), fontSize: 13),
-          ),
-          error: (error, stack) => Text(
-            'Błąd: $error',
-            style: const TextStyle(color: Color(0xFFEF5350), fontSize: 13),
-          ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final profile in chordProfiles)
+              FilterChip(
+                label: Text(
+                  '${profile.name} '
+                  '(${MusicianRole.displayName(profile.role)})',
+                ),
+                selected: selectedIds.contains(profile.profileId),
+                onSelected: locked ? null : (_) => onToggle(profile.profileId),
+                backgroundColor: const Color(0xFF1A1A1A),
+                selectedColor: const Color(0xFFFFB74D),
+                labelStyle: TextStyle(
+                  color: selectedIds.contains(profile.profileId)
+                      ? Colors.black
+                      : const Color(0xFFEDEDED),
+                  fontSize: 13,
+                ),
+              ),
+          ],
         ),
       ],
     );
@@ -788,11 +825,7 @@ class _ChordSetCardState extends ConsumerState<_ChordSetCard> {
       decoration: BoxDecoration(
         color: const Color(0xFF202020),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: draft.isDefault
-              ? const Color(0xFFFFB74D)
-              : const Color(0xFF2C2C2C),
-        ),
+        border: Border.all(color: const Color(0xFF2C2C2C)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -854,30 +887,7 @@ class _ChordSetCardState extends ConsumerState<_ChordSetCard> {
             ],
           ),
           const SizedBox(height: 4),
-          InkWell(
-            onTap: () => ref
-                .read(songEditorProvider(widget.songId).notifier)
-                .setChordSetDefault(widget.index),
-            child: Row(
-              children: [
-                Icon(
-                  draft.isDefault
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked,
-                  size: 20,
-                  color: draft.isDefault
-                      ? const Color(0xFFFFB74D)
-                      : const Color(0xFFB0B0B0),
-                ),
-                const SizedBox(width: 8),
-                const Text(
-                  'Domyślny zestaw akordów',
-                  style: TextStyle(color: Color(0xFFEDEDED), fontSize: 14),
-                ),
-              ],
-            ),
-          ),
-          _buildProfileAssignments(draft, locked),
+          _buildProfileSections(draft, locked),
           const SizedBox(height: 8),
           TextField(
             controller: _chordsController,
