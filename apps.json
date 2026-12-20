@@ -14,6 +14,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.1.19",
+          "buildVersion": "19",
+          "date": "2026-12-20T14:28:09+00:00",
+          "localizedDescription": "Poprawka widoczności zestawów akordów (Gitara i Instrument):\n- Ścisłe filtrowanie przypisań: zestawy akordów nieprzypisane żadnemu profilowi (pusta lista 'Wyświetlaj dla') nie są już wyświetlane domyślnie wszystkim muzykom — każdy muzyk widzi wyłącznie zestawy jawnie przypisane do jego profilu.",
+          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.19/BandSync.ipa",
+          "size": 10159436
+        },
+        {
           "version": "0.1.18",
           "buildVersion": "18",
           "date": "2026-12-20T12:28:09+00:00",
