@@ -9,6 +9,9 @@ import 'package:app_projekt/core/database/app_database.dart';
 import 'package:app_projekt/core/database/database_provider.dart';
 import 'package:app_projekt/features/musician_profiles/data/repositories/musician_profile_repository.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_profile_entity.dart';
+import 'package:app_projekt/features/network/domain/entities/team_note_entry.dart';
+import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
+import 'package:app_projekt/features/network/presentation/providers/team_notes_provider.dart';
 import 'package:app_projekt/features/songs/data/models/song_model.dart';
 import 'package:app_projekt/features/song_viewer/presentation/widgets/vocalist_stage_view.dart';
 
@@ -16,9 +19,25 @@ import 'package:app_projekt/features/song_viewer/presentation/widgets/vocalist_s
 const String _lyrics = 'Zwrotka jedna\n---\nZwrotka dwa';
 const String _songId = 'song-1';
 
+/// A team note from another band member (visible on the team-notes tab).
+const TeamNoteEntry _teamNote = TeamNoteEntry(
+  profileId: 'profile-other',
+  name: 'Marek',
+  role: 'Gitara',
+  note: 'Intro wolniej, drugi refren mocniej',
+);
+
 late AppDatabase database;
 late MusicianProfileEntity profile;
 late SongModel song;
+
+/// Master double with a running session (no real server, no mDNS) — the same
+/// pattern as team_notes_test.dart. Makes [TeamNotesView] show its content.
+class _MasterRunningNotifier extends MasterServerNotifier {
+  @override
+  Future<MasterServerStatus> build() async =>
+      const MasterServerStatus(isRunning: true);
+}
 
 /// Pumps [VocalistStageView] for the fixture song and profile, bridging the
 /// app's `appDatabaseProvider` to the in-memory test database. The font-size
@@ -39,6 +58,38 @@ Future<void> _pumpStageView(WidgetTester tester) async {
   );
   await tester.pumpAndSettle();
 }
+
+/// Pumps [VocalistStageView] with an ACTIVE session and one team note, so
+/// both notes tabs (own + team) show real content for the font-size tests.
+Future<void> _pumpStageViewWithSession(WidgetTester tester) async {
+  final container = ProviderContainer(
+    overrides: [
+      appDatabaseProvider.overrideWithValue(database),
+      masterServerProvider.overrideWith(() => _MasterRunningNotifier()),
+    ],
+  );
+  addTearDown(container.dispose);
+
+  container.read(teamNotesProvider.notifier).setForSong(_songId, const [_teamNote]);
+
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        theme: ThemeData(brightness: Brightness.dark, useMaterial3: true),
+        home: Scaffold(
+          backgroundColor: const Color(0xFF0D0D0D),
+          body: VocalistStageView(song: song, activeProfile: profile),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+/// The rendered font size of the first [Text] matching [finder].
+double _fontSize(WidgetTester tester, Finder finder) =>
+    tester.widget<Text>(finder).style!.fontSize!;
 
 /// Whether [finder] resolves to a widget whose center is actually on-screen.
 /// A `PageView` keeps adjacent pages alive in the tree, so a plain
@@ -243,47 +294,118 @@ void main() {
     );
   });
 
-  group('VocalistStageView font-size control (moved to the notes screen)', () {
+  group('VocalistStageView font-size controls (independent slides vs notes)', () {
     testWidgets(
-      'the font-size button is on the notes screen and changes the slide text size',
+      'the slides page stays UI-free; the notes screen shows two font controls',
       (tester) async {
         await _pumpStageView(tester);
 
-        // On the slides page there is no font-size control (it was moved to
-        // the notes screen so the projected slide stays free of UI).
-        expect(find.byIcon(Icons.format_size), findsNothing);
+        // On the slides page there is no font-size control on screen (the
+        // projected slide stays free of UI). The notes page may already be
+        // built off-screen by the PageView's cache, so check visibility, not
+        // tree presence.
+        expect(_isOnScreen(tester, find.byIcon(Icons.slideshow)), isFalse);
+        expect(_isOnScreen(tester, find.byIcon(Icons.notes)), isFalse);
 
-        // Baseline (while on the slides page): the default mode is medium
-        // (18 px) — empty SharedPreferences resolves to SongFontSizeMode.medium.
-        final slideTextBefore = tester.widget<Text>(find.text('Zwrotka jedna'));
-        expect(slideTextBefore.style?.fontSize, 18);
-
-        // Swipe up to the notes screen.
+        // Swipe up to the notes screen: both controls are in the top bar.
         await _swipeUp(tester);
         await tester.pumpAndSettle();
 
-        // The font-size button is now available in the notes top bar.
-        expect(find.byIcon(Icons.format_size), findsOneWidget);
+        expect(_isOnScreen(tester, find.byIcon(Icons.slideshow)), isTrue);
+        expect(_isOnScreen(tester, find.byIcon(Icons.notes)), isTrue);
+      },
+    );
 
-        // Open the selector and choose "Bardzo duża" (veryLarge, 32 px).
-        await tester.tap(find.byIcon(Icons.format_size));
+    testWidgets(
+      'changing the presentation size changes only the slide text',
+      (tester) async {
+        await _pumpStageViewWithSession(tester);
+
+        // Baseline: the slide text is medium (18 px).
+        expect(_fontSize(tester, find.text('Zwrotka jedna')), 18);
+
+        await _swipeUp(tester);
+        await tester.pumpAndSettle();
+
+        // The own-notes tab is on screen at the shared medium size (18 px).
+        expect(_fontSize(tester, find.textContaining('Brak notatek')), 18);
+
+        // Open the SLIDES (presentation) menu and choose veryLarge (32 px).
+        await tester.tap(find.byIcon(Icons.slideshow));
         await tester.pumpAndSettle();
         expect(find.text('Bardzo duża'), findsOneWidget);
 
         await tester.tap(find.text('Bardzo duża'));
         await tester.pumpAndSettle();
 
-        // The popup closed after the selection.
+        // The popup closed after the selection; the notes size is untouched.
         expect(find.text('Bardzo duża'), findsNothing);
+        expect(_fontSize(tester, find.textContaining('Brak notatek')), 18);
 
-        // Swipe back down to the slides.
+        // Back to the slides: only the slide text grew.
         await _swipeDown(tester);
         await tester.pumpAndSettle();
 
-        // The slide text now uses the veryLarge fixed size (32 px): the control
-        // on the notes screen drives the slide text via the shared provider.
-        final slideTextAfter = tester.widget<Text>(find.text('Zwrotka jedna'));
-        expect(slideTextAfter.style?.fontSize, 32);
+        expect(_fontSize(tester, find.text('Zwrotka jedna')), 32);
+      },
+    );
+
+    testWidgets(
+      'changing the notes size changes only own and team note text',
+      (tester) async {
+        await _pumpStageViewWithSession(tester);
+
+        // Baseline: the slide text is medium (18 px).
+        expect(_fontSize(tester, find.text('Zwrotka jedna')), 18);
+
+        await _swipeUp(tester);
+        await tester.pumpAndSettle();
+
+        // Open the NOTES menu and choose veryLarge (32 px).
+        await tester.tap(find.byIcon(Icons.notes));
+        await tester.pumpAndSettle();
+        expect(find.text('Bardzo duża'), findsOneWidget);
+
+        await tester.tap(find.text('Bardzo duża'));
+        await tester.pumpAndSettle();
+
+        // The popup closed; the own notes follow the new size.
+        expect(find.text('Bardzo duża'), findsNothing);
+        expect(_fontSize(tester, find.textContaining('Brak notatek')), 32);
+
+        // The team-notes tab follows the same setting.
+        await _swipeToTeamNotes(tester);
+        await tester.pumpAndSettle();
+        expect(
+          _fontSize(tester, find.text('Intro wolniej, drugi refren mocniej')),
+          32,
+        );
+
+        // Back to the slides: the slide text is untouched.
+        await _swipeDown(tester);
+        await tester.pumpAndSettle();
+
+        expect(_fontSize(tester, find.text('Zwrotka jedna')), 18);
+      },
+    );
+
+    testWidgets(
+      'a tap outside the font popup closes it',
+      (tester) async {
+        await _pumpStageView(tester);
+        await _swipeUp(tester);
+        await tester.pumpAndSettle();
+
+        // Open the notes menu.
+        await tester.tap(find.byIcon(Icons.notes));
+        await tester.pumpAndSettle();
+        expect(find.text('Bardzo duża'), findsOneWidget);
+
+        // Tap the notes content area (outside the popup).
+        await tester.tapAt(const Offset(400, 300));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Bardzo duża'), findsNothing);
       },
     );
   });

@@ -53,3 +53,30 @@ final songFontSizeModeProvider =
     AsyncNotifierProvider<SongFontSizeModeNotifier, SongFontSizeMode>(
       SongFontSizeModeNotifier.new,
     );
+
+/// Persisted NOTES font-size mode. Kept in a separate storage key from
+/// [songFontSizeModeProvider] so the vocalist can size the projected slides
+/// and the on-tablet notes independently: changing one never affects the
+/// other. The same five [SongFontSizeMode] values apply; an empty preference
+/// resolves to `medium`, exactly like the song mode.
+class NotesFontSizeModeNotifier extends AsyncNotifier<SongFontSizeMode> {
+  static const String _key = 'notes_font_size_mode';
+
+  @override
+  Future<SongFontSizeMode> build() async {
+    final prefs = await SharedPreferences.getInstance();
+    return songFontSizeModeFromName(prefs.getString(_key));
+  }
+
+  Future<void> setMode(SongFontSizeMode mode) async {
+    state = const AsyncLoading();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_key, mode.name);
+    state = AsyncValue.data(mode);
+  }
+}
+
+final notesFontSizeModeProvider =
+    AsyncNotifierProvider<NotesFontSizeModeNotifier, SongFontSizeMode>(
+      NotesFontSizeModeNotifier.new,
+    );

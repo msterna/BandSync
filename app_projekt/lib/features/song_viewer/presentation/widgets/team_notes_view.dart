@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_profile_entity.dart';
 import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 import 'package:app_projekt/features/network/presentation/providers/team_notes_provider.dart';
+import 'package:app_projekt/features/song_viewer/presentation/providers/font_size_provider.dart';
 
 /// The rightmost card of every role layout — a stage-friendly, read-only
 /// list of the other band members' notes for this song, aggregated by the
@@ -14,14 +15,30 @@ import 'package:app_projekt/features/network/presentation/providers/team_notes_p
 /// - offline / no active session — a hint that team notes are visible only
 ///   while connected to a Master/Slave session;
 /// - active session, nobody else contributed — an explicit empty state.
+///
+/// The note text size is injectable via [fontModeAsync]: by default (null) it
+/// stays fixed at [_baseNoteFontSize]; the vocalist notes screen passes its
+/// watched [notesFontSizeModeProvider] so team notes follow the same setting
+/// as the vocalist's own notes. In AUTO mode the list keeps its base size —
+/// it is a scrollable multi-card list, not a single fitted block. The author
+/// line and the edge-state hints are chrome and never scale.
 class TeamNotesView extends ConsumerWidget {
   final String songId;
   final MusicianProfileEntity? activeProfile;
+
+  /// The font-size mode driving the note text, already watched by the parent.
+  /// Null (the default) keeps the fixed base size; see the class docs.
+  final AsyncValue<SongFontSizeMode>? fontModeAsync;
+
+  /// Fixed size of the note text when no [fontModeAsync] is given (and
+  /// the base size in AUTO mode).
+  static const double _baseNoteFontSize = 16.0;
 
   const TeamNotesView({
     super.key,
     required this.songId,
     required this.activeProfile,
+    this.fontModeAsync,
   });
 
   @override
@@ -50,6 +67,12 @@ class TeamNotesView extends ConsumerWidget {
       return const _EmptyPlaceholder();
     }
 
+    // The note text follows the injectable font-size setting (already watched
+    // by the parent); null keeps the fixed base size. AUTO maps to the base
+    // size too (see class docs).
+    final mode = fontModeAsync?.value;
+    final noteFontSize = mode?.fixedSize ?? _baseNoteFontSize;
+
     return Center(
       child: ListView(
         shrinkWrap: true,
@@ -60,6 +83,7 @@ class TeamNotesView extends ConsumerWidget {
               name: note.name,
               role: note.role,
               note: note.note,
+              noteFontSize: noteFontSize,
             ),
         ],
       ),
@@ -68,16 +92,21 @@ class TeamNotesView extends ConsumerWidget {
 }
 
 /// One band member's note: the author (profile name + role) on top, the
-/// note text below — same card language as `MusicianNotesView`.
+/// note text below — same card language as `MusicianNotesView`. The author
+/// line is chrome (fixed 14 px); only the note text follows [noteFontSize].
 class _TeamNoteCard extends StatelessWidget {
   final String name;
   final String role;
   final String note;
 
+  /// Font size of the note text (see [TeamNotesView.fontModeAsync]).
+  final double noteFontSize;
+
   const _TeamNoteCard({
     required this.name,
     required this.role,
     required this.note,
+    required this.noteFontSize,
   });
 
   @override
@@ -104,9 +133,9 @@ class _TeamNoteCard extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             note,
-            style: const TextStyle(
-              color: Color(0xFFEDEDED),
-              fontSize: 16,
+            style: TextStyle(
+              color: const Color(0xFFEDEDED),
+              fontSize: noteFontSize,
               height: 1.4,
             ),
           ),

@@ -23,6 +23,12 @@ import 'package:app_projekt/features/song_viewer/presentation/widgets/note_edito
 /// mirrors [LyricsText]: identical pinned styles (`inherit: false`, fixed
 /// `letterSpacing: 0.0`) and `TextScaler.noScaling` on both the [TextPainter]
 /// measurement and the rendered text in AUTO mode.
+///
+/// The driving font-size setting is injectable via [fontModeAsync]: by
+/// default (null) the shared [songFontSizeModeProvider] applies — in the
+/// close-range role views the app-bar `tT` control drives every card. The
+/// vocalist notes screen passes its watched [notesFontSizeModeProvider] so
+/// its note size stays independent of the projected slide size.
 class OwnNotesCard extends ConsumerWidget {
   final SongModel song;
   final MusicianProfileEntity? activeProfile;
@@ -46,6 +52,11 @@ class OwnNotesCard extends ConsumerWidget {
   /// sound engineer opens the song editor in that case; other roles leave it
   /// null (a long press without a profile is a no-op).
   final VoidCallback? onLongPressWithoutProfile;
+
+  /// The font-size mode driving the note text, already watched by the parent.
+  /// Null (the default) keeps the shared [songFontSizeModeProvider]; see the
+  /// class docs.
+  final AsyncValue<SongFontSizeMode>? fontModeAsync;
 
   /// Card padding (all sides) reserved around the title/note block.
   static const double _cardPadding = 24.0;
@@ -79,6 +90,7 @@ class OwnNotesCard extends ConsumerWidget {
     required this.sheetTitle,
     required this.sheetHint,
     this.onLongPressWithoutProfile,
+    this.fontModeAsync,
   });
 
   @override
@@ -91,11 +103,18 @@ class OwnNotesCard extends ConsumerWidget {
         ? ref.watch(noteForProfileProvider((song.id, profileId)))
         : const AsyncValue<String>.data('');
 
-    final mode = ref.watch(songFontSizeModeProvider).when(
-          data: (mode) => mode,
-          loading: () => SongFontSizeMode.medium,
-          error: (_, _) => SongFontSizeMode.medium,
-        );
+    // The driving setting is injectable (see [fontModeAsync]); null keeps the
+    // shared song mode, so every close-range role view is unchanged. The
+    // injected value is already watched by the parent, so it is used as-is
+    // (falling back to medium while its provider has no value yet).
+    final injectedMode = fontModeAsync;
+    final mode = injectedMode == null
+        ? ref.watch(songFontSizeModeProvider).when(
+            data: (mode) => mode,
+            loading: () => SongFontSizeMode.medium,
+            error: (_, _) => SongFontSizeMode.medium,
+          )
+        : (injectedMode.value ?? SongFontSizeMode.medium);
 
     return notesAsync.when(
       data: (note) => LayoutBuilder(
