@@ -44,9 +44,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   /// Width reserved for the leading actions row: the Settings and `+` icon
   /// buttons (48 px each) plus the network badge (up to ~113 px with the
-  /// widest "Master (n)" label). AppBar clamps `leading` to this width, so
-  /// it must fit the whole row or the rightmost icon gets clipped.
-  static const double _leadingActionsWidth = 216.0;
+  /// widest "Master (n)" label on device fonts). The extra headroom also
+  /// fits the test font, where every glyph is a full em wide. AppBar clamps
+  /// `leading` to this width, so it must fit the whole row or the rightmost
+  /// icon gets clipped.
+  static const double _leadingActionsWidth = 240.0;
 
   void _hideAppBar() => setState(() => _appBarVisible = false);
 
@@ -143,7 +145,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           // Create a new song from scratch; the editor opens on '/song/new'.
           _NewSongAction(),
           // Discreet network badge: green while hosting ("Master (n)") or
-          // connected to a master; tapping opens the network screen.
+          // connected to a master, muted gray "Offline" otherwise; tapping
+          // always opens the network screen.
           _NetworkBadgeAction(),
         ],
       ),
@@ -169,32 +172,36 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
-/// Small app-bar badge showing the live network status (master or connected
-/// client). Renders nothing in solo/offline mode.
+/// Small app-bar badge showing the live network status: green "Master (n)"
+/// while hosting, green "Połączono" as a connected client and a muted gray
+/// "Offline" otherwise. Tapping always opens the network screen, so the
+/// user can reach it even without an active session.
 class _NetworkBadgeAction extends ConsumerWidget {
   const _NetworkBadgeAction();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final badge = ref.watch(networkBadgeProvider);
-    if (badge == null) return const SizedBox.shrink();
+    final offline = badge == null;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4.0),
       child: TextButton.icon(
         style: TextButton.styleFrom(
-          foregroundColor: const Color(0xFFEDEDED),
+          foregroundColor: offline
+              ? const Color(0xFF9E9E9E)
+              : const Color(0xFFEDEDED),
           padding: const EdgeInsets.symmetric(horizontal: 8.0),
           visualDensity: VisualDensity.compact,
         ),
         onPressed: () => context.push('/network'),
         icon: Icon(
-          badge.isMaster ? Icons.dns : Icons.wifi,
+          offline ? Icons.wifi_off : (badge.isMaster ? Icons.dns : Icons.wifi),
           size: 16.0,
-          color: const Color(0xFF66BB6A),
+          color: offline ? const Color(0xFF9E9E9E) : const Color(0xFF66BB6A),
         ),
         label: Text(
-          badge.label,
+          offline ? 'Offline' : badge.label,
           style: const TextStyle(fontSize: 12.0),
         ),
       ),

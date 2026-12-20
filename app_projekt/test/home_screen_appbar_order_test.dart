@@ -1,10 +1,10 @@
-// Verifies the left-to-right order of the three songbook app-bar actions:
-// the Settings gear, the `+` (new song) button and the network status
-// badge. The badge provider is overridden so the badge renders — in solo
-// mode it collapses to an empty box and the order could not be asserted.
-// The badge label is kept short because the test font is wider than the
-// device font (1.0 em/glyph vs ~0.6 em), so the real "Połączono" label
-// would overflow the fixed 216 px leading box in the test harness.
+// Verifies the songbook app-bar network badge: its left-to-right position
+// after the Settings gear and the `+` (new song) button, and its offline
+// state — a muted "Offline" label that still opens the network screen.
+// The badge provider is overridden so a known state renders; the active
+// label is kept short because the test font is wider than the device font
+// (1.0 em/glyph vs ~0.6 em), so the real "Połączono" label would overflow
+// the fixed leading box in the test harness.
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -66,6 +66,46 @@ void main() {
             reason: 'Settings must sit left of the add action');
         expect(addX < badgeX, isTrue,
             reason: 'Add song must sit left of the network badge');
+
+        await database.close();
+      },
+    );
+
+    testWidgets(
+      'shows a tappable Offline badge when no session is active',
+      (tester) async {
+        final database = AppDatabase(NativeDatabase.memory());
+        final repository = MusicianProfileRepositoryImpl(database: database);
+        final profile = await repository.createProfile(
+          MusicianProfileEntity.newProfile(role: 'Wokal', name: 'Mik'),
+        );
+        await repository.setActiveProfile(profile.profileId);
+
+        // No master server and no client connection: the badge provider
+        // resolves to null, i.e. the offline state.
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(database),
+              networkBadgeProvider.overrideWithValue(null),
+            ],
+            child: const MyApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // The offline badge is visible with the muted wifi-off icon.
+        expect(find.text('Offline'), findsOneWidget);
+        expect(find.byIcon(Icons.wifi_off), findsOneWidget);
+
+        // Tapping it opens the network screen.
+        await tester.tap(find.text('Offline'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Sieć Wi-Fi i synchronizacja zespołu'),
+          findsOneWidget,
+        );
 
         await database.close();
       },
