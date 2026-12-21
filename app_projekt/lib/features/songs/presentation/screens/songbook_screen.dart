@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:app_projekt/features/songs/data/models/song_model.dart';
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
+import 'package:app_projekt/features/songs/domain/polish_collation.dart';
 import 'package:app_projekt/features/songs/presentation/widgets/alphabet_bar.dart';
 import 'package:app_projekt/features/songs/presentation/widgets/letter_grid.dart';
 import 'package:app_projekt/features/songs/presentation/widgets/search_bar.dart';
@@ -116,7 +117,9 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
       grouped.putIfAbsent(letter, () => []).add(song);
     }
     for (final songsInLetter in grouped.values) {
-      songsInLetter.sort((a, b) => a.title.compareTo(b.title));
+      // Polish alphabetical order: diacritic titles (Ą, Ł, Ś, Ź, Ż...)
+      // sort at their alphabet positions, not after `Z`.
+      songsInLetter.sort((a, b) => comparePolishText(a.title, b.title));
     }
     return grouped;
   }
@@ -318,7 +321,9 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
     String query,
     SearchResults results,
   ) {
-    final letters = groups.keys.toList()..sort();
+    // Section headers follow the Polish alphabet too (`L, Ł, M`,
+    // `S, Ś, T`, `Z, Ź, Ż`), not raw code-unit order.
+    final letters = groups.keys.toList()..sort(comparePolishText);
     final isSearching = query.trim().isNotEmpty;
     final showSnippets = bucket == 'lyrics' && isSearching;
     // Tag subtitles only make sense in the first-tier (title) section.
