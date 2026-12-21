@@ -67,9 +67,13 @@ class _StageEditLockOffNotifier extends StageEditLockNotifier {
 
 /// Pumps the vocalist slides view for the fixture song on top of a
 /// minimal songbook route, with the master/font/lock providers replaced by
-/// deterministic test doubles. Returns the master double so the tests can
-/// inspect the live slide publishes.
-Future<_RecordingMasterServerNotifier> _pumpViewer(WidgetTester tester) async {
+/// deterministic test doubles. [slides] overrides the fixture slides (used
+/// by the AUTO-fit geometry tests). Returns the master double so the tests
+/// can inspect the live slide publishes.
+Future<_RecordingMasterServerNotifier> _pumpViewer(
+  WidgetTester tester, {
+  List<String>? slides,
+}) async {
   final masterNotifier = _RecordingMasterServerNotifier();
   final fontSizeNotifier = _AutoFontSizeModeNotifier();
   final stageLockNotifier = _StageEditLockOffNotifier();
@@ -84,7 +88,7 @@ Future<_RecordingMasterServerNotifier> _pumpViewer(WidgetTester tester) async {
       GoRoute(
         path: '/song-viewer/:songId',
         builder: (context, state) => VocalistSlidesView(
-          slides: _slides,
+          slides: slides ?? _slides,
           songId: state.pathParameters['songId']!,
         ),
       ),
@@ -462,6 +466,67 @@ void main() {
       final rightEdge = leftEdge + renderBox.size.width;
       expect(leftEdge, greaterThanOrEqualTo(0));
       expect(rightEdge, lessThanOrEqualTo(1024));
+    });
+
+    testWidgets('on a 1512x868 screen an 8-line slide fills the screen '
+        'height — the hidden bottom reserve is gone', (tester) async {
+      tester.view.physicalSize = const Size(1512, 868);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      // Eight SHORT lines (longest 15 glyphs): at this line length the AUTO
+      // fit is height-limited (the width limit would only cap the font
+      // lower), so the block grows until it hits the full slide height.
+      const String eightLineSlide = 'Wracaj do domu\n'
+          'Gwiazdy gasną\n'
+          'Noc się budzi\n'
+          'Świat się kręci\n'
+          'Zostań ze mną\n'
+          'Nie gaś światła\n'
+          'Ta noc trwa\n'
+          'Jesteś tu';
+      await _pumpViewer(tester, slides: [eightLineSlide]);
+
+      final RenderBox renderBox =
+          tester.renderObject(find.text(eightLineSlide)) as RenderBox;
+      final double textHeight = renderBox.size.height;
+      final Offset textTopLeft = renderBox.localToGlobal(Offset.zero);
+      final double screenLogicalHeight =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      final double topMargin = textTopLeft.dy;
+      final double bottomMargin =
+          screenLogicalHeight - textTopLeft.dy - textHeight;
+
+      // The old bottom reserve (the blackout band = a quarter of the screen,
+      // ~217 px on an 868 px screen) capped an 8-line verse at ~642 px and
+      // left ~113 px margins. With the full-height fit the block must
+      // exceed 820 px.
+      expect(
+        textHeight,
+        greaterThan(820),
+        reason: 'the 8-line slide text is only $textHeight px tall on a '
+            '1512x868 screen — a hidden height reserve still caps the AUTO '
+            'fit',
+      );
+
+      // The block stays centered (outer Center): the top and bottom margins
+      // collapse from ~113 px to the slide's 5 px padding plus the centering
+      // remainder (measured: an 856 px block on an 868 px screen leaves 6 px
+      // per side) — nowhere near the old quarter-screen reserve.
+      expect(topMargin, greaterThanOrEqualTo(0));
+      expect(bottomMargin, greaterThanOrEqualTo(0));
+      expect(
+        topMargin,
+        lessThanOrEqualTo(20),
+        reason: 'the top margin collapsed to $topMargin px (was ~113 px with '
+            'the bottom reserve)',
+      );
+      expect(
+        bottomMargin,
+        lessThanOrEqualTo(20),
+        reason: 'the bottom margin collapsed to $bottomMargin px (was ~113 px '
+            'with the bottom reserve)',
+      );
     });
 
     testWidgets('the slide text is pure white for maximum projector '

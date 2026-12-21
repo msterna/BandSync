@@ -212,12 +212,6 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
     final index = _currentSlideIndex.clamp(0, slides.length - 1);
     final slideText = slides[index];
 
-    // The bottom band (blackout zone) takes a quarter of the screen: AUTO
-    // mode keeps the lyrics clear of it via the reserved bottom space.
-    final screenHeight = MediaQuery.sizeOf(context).height;
-    final bottomReserve =
-        screenHeight * (_bandFlex / (_bandFlex + _middleFlex + _bandFlex));
-
     return ColoredBox(
       color: const Color(0xFF0D0D0D),
       child: Stack(
@@ -229,7 +223,10 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
           // in the middle of the (now fullscreen) tablet screen. The AUTO fit
           // is raised to a projector/iPad ceiling and the line spacing is
           // tightened toward PowerPoint proportions so a multi-line verse
-          // fills nearly the whole screen.
+          // fills nearly the whole screen. The five touch zones are a
+          // transparent overlay, so the text no longer reserves the bottom
+          // quarter of the screen for the blackout band — AUTO fits against
+          // the FULL slide height (minus the slide's own small padding).
           if (!_isBlackout) ...[
             SafeArea(
               child: Center(
@@ -244,7 +241,6 @@ class _VocalistSlidesViewState extends ConsumerState<VocalistSlidesView> {
                     horizontal: 5,
                     vertical: 5,
                   ),
-                  bottomReserve: bottomReserve,
                   alignment: LyricsAlignment.center,
                   maxAutoSize: _slideMaxFontSize,
                   lineHeight: _slideLineHeight,

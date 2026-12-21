@@ -45,10 +45,6 @@ class LyricsText extends ConsumerWidget {
   final bool monospace;
   final EdgeInsets padding;
 
-  /// Extra vertical space reserved at the bottom (e.g. the slide counter or
-  /// the bottom touch zone) that AUTO mode must keep the text clear of.
-  final double bottomReserve;
-
   /// Horizontal alignment of the block and its lines in the wrapped
   /// (non-horizontal) layout. The horizontal chord layout is ALWAYS left —
   /// the chords sit above their syllables with exact whitespace and must
@@ -73,7 +69,6 @@ class LyricsText extends ConsumerWidget {
     this.horizontal = false,
     this.monospace = false,
     this.padding = EdgeInsets.zero,
-    this.bottomReserve = 0,
     this.alignment = LyricsAlignment.center,
     this.maxAutoSize = _defaultMaxAutoSize,
     this.lineHeight = _defaultLineHeight,
@@ -169,22 +164,22 @@ class LyricsText extends ConsumerWidget {
         );
 
         // The text box lives inside [padding]; AUTO must fit both
-        // dimensions of that box, and non-horizontal layouts must also
-        // stay clear of the reserved bottom space. The [autoFitSlackPx]
-        // slack keeps the fitted text away from the card edges despite
-        // sub-pixel rounding and the slightly wider iOS CoreText
-        // rendering — with it, a fitted horizontal line is shorter than
-        // the card, so the scroll view below can never scroll the margins
-        // off screen.
+        // dimensions of that box. The box spans the FULL available height —
+        // no extra bottom reserve is subtracted (the Vocalist slide view
+        // used to reserve the bottom touch band, which capped an 8-line
+        // verse at ~642 px on a 1512x868 screen instead of filling it).
+        // The [autoFitSlackPx] slack keeps the fitted text away from the
+        // card edges despite sub-pixel rounding and the slightly wider iOS
+        // CoreText rendering — with it, a fitted horizontal line is shorter
+        // than the card, so the scroll view below can never scroll the
+        // margins off screen.
         final boxWidth = math.max(
           0.0,
           viewportWidth - padding.horizontal - autoFitSlackPx,
         );
-        final reservedHeight =
-            padding.vertical + (horizontal ? 0.0 : bottomReserve);
         final boxHeight = math.max(
           0.0,
-          viewportHeight - reservedHeight - autoFitSlackPx,
+          viewportHeight - padding.vertical - autoFitSlackPx,
         );
 
         final fixedSize = mode.fixedSize;
