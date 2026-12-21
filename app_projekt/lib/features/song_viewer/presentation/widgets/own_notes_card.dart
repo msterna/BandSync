@@ -11,16 +11,19 @@ import 'package:app_projekt/features/song_viewer/presentation/widgets/lyrics_tex
 import 'package:app_projekt/features/song_viewer/presentation/widgets/note_editor_sheet.dart';
 
 /// The shared "own notes" card used by every role's editable NOTATKI page:
-/// a large song title on top, a role-specific header row (label + compact edit
+/// a song title on top, a role-specific header row (label + compact edit
 /// icon) and the profile's note for this song below it. The note is editable
 /// via a long press on the card or the edit icon — both open the shared
 /// [showNoteEditorSheet].
 ///
-/// Font-size modes: manual sizes use the mode's fixed size for the note text
-/// and scale the title proportionally ([_titleRatio]); AUTO fits the whole
-/// card (title + note) to the available area inside the SafeArea in 2D with a
-/// 14 px legibility floor for the note text. The measure/render contract
-/// mirrors [LyricsText]: identical pinned styles (`inherit: false`, fixed
+/// Font-size modes drive ONLY the note text: manual sizes use the mode's
+/// fixed size; AUTO fits the note to the area left after the fixed title,
+/// the header row and the gaps inside the SafeArea in 2D with a 14 px
+/// legibility floor. The song title is fixed chrome ([_titleSize], bold,
+/// max two lines with an ellipsis): it never scales with the mode and never
+/// with the iOS system scaler, so it looks identical in every profile and
+/// never eats the note's space. The measure/render contract mirrors
+/// [LyricsText]: identical pinned styles (`inherit: false`, fixed
 /// `letterSpacing: 0.0`) and `TextScaler.noScaling` on both the [TextPainter]
 /// measurement and the rendered text in AUTO mode.
 ///
@@ -61,13 +64,22 @@ class OwnNotesCard extends ConsumerWidget {
   /// Card padding (all sides) reserved around the title/note block.
   static const double _cardPadding = 24.0;
 
-  /// Base (design) sizes of the card: the note text and the title.
-  static const double _baseNoteSize = 16.0;
-  static const double _baseTitleSize = 28.0;
+  /// Fixed size of the song title — chrome that never scales with the
+  /// font-size mode (see the class docs). Bold, capped at [_titleMaxLines]
+  /// lines with an ellipsis.
+  static const double _titleSize = 20.0;
+  static const int _titleMaxLines = 2;
 
-  /// The title always renders [_titleRatio] times the note text size, in
-  /// every font-size mode.
-  static const double _titleRatio = _baseTitleSize / _baseNoteSize;
+  /// Pinned style of the fixed title — the same measure/render contract as
+  /// the note style (`inherit: false`, fixed `letterSpacing: 0.0`).
+  static const TextStyle _titleStyle = TextStyle(
+    inherit: false,
+    fontSize: _titleSize,
+    height: 1.3,
+    letterSpacing: 0.0,
+    fontWeight: FontWeight.bold,
+    color: Color(0xFFEDEDED),
+  );
 
   /// Legibility floor for the AUTO note text (same as continuous lyrics).
   static const double _minAutoNoteSize = 14.0;
@@ -169,49 +181,42 @@ class OwnNotesCard extends ConsumerWidget {
                 fontStyle: isHint ? FontStyle.italic : null,
               );
 
-          TextStyle titleStyleFor(double size) => TextStyle(
-                inherit: false,
-                fontSize: size,
-                height: 1.3,
-                letterSpacing: 0.0,
-                fontWeight: FontWeight.bold,
-                color: const Color(0xFFEDEDED),
-              );
-
           final fixedSize = mode.fixedSize;
           final double noteFontSize;
           if (fixedSize != null) {
             // Manual mode: the mode's fixed size IS the note text size; the
-            // title scales proportionally.
+            // title stays at its fixed chrome size.
             noteFontSize = fixedSize;
           } else {
             // AUTO: the largest note size (down to the legibility floor) for
-            // which title + header + note fit BOTH dimensions of the card.
+            // which the FIXED title + header + note fit BOTH dimensions of
+            // the card. The title never scales, so its height is measured
+            // once (at the fixed size) and subtracted from the available
+            // height before fitting the note text.
+            final titlePainter = TextPainter(
+              text: TextSpan(text: song.title, style: _titleStyle),
+              textDirection: TextDirection.ltr,
+              textScaler: TextScaler.noScaling,
+              maxLines: _titleMaxLines,
+            )..layout(maxWidth: boxWidth);
+            final titleHeight = titlePainter.height;
+
             noteFontSize = LyricsText.autoFitFontSize(
               maxWidth: boxWidth,
               maxHeight: boxHeight,
               minAutoSize: _minAutoNoteSize,
               fits: (size) {
-                // Both painters pin `textScaler: TextScaler.noScaling` — the
+                // The painter pins `textScaler: TextScaler.noScaling` — the
                 // same unscaled measure/render contract as [LyricsText] (the
                 // AUTO render below is unscaled too, so the iOS system
                 // Dynamic Type scaler must never multiply the fitted size).
-                final titlePainter = TextPainter(
-                  text: TextSpan(
-                    text: song.title,
-                    style: titleStyleFor(size * _titleRatio),
-                  ),
-                  textDirection: TextDirection.ltr,
-                  textScaler: TextScaler.noScaling,
-                )..layout(maxWidth: boxWidth);
-
                 final notePainter = TextPainter(
                   text: TextSpan(text: displayNote, style: noteStyleFor(size)),
                   textDirection: TextDirection.ltr,
                   textScaler: TextScaler.noScaling,
                 )..layout(maxWidth: boxWidth);
 
-                return titlePainter.height +
+                return titleHeight +
                         _gapTitle +
                         _headerRowHeight +
                         _gapHeader +
@@ -220,8 +225,6 @@ class OwnNotesCard extends ConsumerWidget {
               },
             );
           }
-
-          final titleFontSize = noteFontSize * _titleRatio;
 
           // Same contract as [LyricsText]: the AUTO size is fitted with the
           // unscaled painter, so the iOS system Dynamic Type scaler must not
@@ -248,10 +251,15 @@ class OwnNotesCard extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  // Fixed-size chrome: never scales with the note font-size
+                  // mode and never with the iOS system scaler; a long title
+                  // ellipsizes after two lines instead of eating the note.
                   Text(
                     song.title,
-                    style: titleStyleFor(titleFontSize),
-                    textScaler: textScaler,
+                    style: _titleStyle,
+                    maxLines: _titleMaxLines,
+                    overflow: TextOverflow.ellipsis,
+                    textScaler: TextScaler.noScaling,
                   ),
                   const SizedBox(height: _gapTitle),
                   Row(

@@ -326,7 +326,7 @@ void main() {
     });
 
     testWidgets(
-        'manual font-size modes scale the note text and title proportionally',
+        'manual font-size modes scale the note text but keep the title fixed',
         (tester) async {
       const existingNote = 'Miks: gitary mocniej, werbla w tle';
       await _insertNote(database, song.id, profile.profileId, existingNote);
@@ -336,8 +336,31 @@ void main() {
       final noteText = tester.widget<Text>(find.text(existingNote));
       expect(noteText.style!.fontSize, 24); // the large mode's fixed size
 
+      // The title is fixed chrome: the same compact size in every mode,
+      // two lines max with an ellipsis, never system-scaled.
       final titleText = tester.widget<Text>(find.text('Ave Verum'));
-      expect(titleText.style!.fontSize, 24 * (28 / 16)); // proportional
+      expect(titleText.style!.fontSize, 20);
+      expect(titleText.style!.fontWeight, FontWeight.bold);
+      expect(titleText.maxLines, 2);
+      expect(titleText.overflow, TextOverflow.ellipsis);
+      expect(titleText.textScaler, TextScaler.noScaling);
+    });
+
+    testWidgets(
+        'the notes-card title keeps the same size in every font-size mode',
+        (tester) async {
+      const existingNote = 'Miks: gitary mocniej, werbla w tle';
+      await _insertNote(database, song.id, profile.profileId, existingNote);
+
+      for (final mode in SongFontSizeMode.values) {
+        await _pumpView(tester, fontSizeMode: mode);
+
+        // The title is identical chrome in every mode — it never scales
+        // with the note font-size setting (the note text does).
+        final titleText = tester.widget<Text>(find.text('Ave Verum'));
+        expect(titleText.style!.fontSize, 20);
+        expect(titleText.textScaler, TextScaler.noScaling);
+      }
     });
 
     testWidgets(
@@ -357,8 +380,11 @@ void main() {
       expect(noteText.style!.fontSize, 14.0); // the legibility floor
       expect(noteText.textScaler, TextScaler.noScaling);
 
+      // The title is fixed chrome even in AUTO: it never scales with the
+      // fitted note size.
       final titleText = tester.widget<Text>(find.text('Ave Verum'));
-      expect(titleText.style!.fontSize, 14.0 * (28 / 16));
+      expect(titleText.style!.fontSize, 20);
+      expect(titleText.textScaler, TextScaler.noScaling);
     });
 
     testWidgets('the app-bar font-size control resizes both cards',

@@ -15,12 +15,13 @@ import 'package:app_projekt/features/song_viewer/presentation/widgets/team_notes
 /// 0. Continuous lyrics, 1. Engineer notes (the default page on open),
 /// 2. Team notes (read-only, session-aggregated).
 ///
-/// The notes card shows a large song title on top and the engineer's note
+/// The notes card shows the song title on top and the engineer's note
 /// for this song + profile below it, editable via a long press or the
-/// discreet edit button. Both cards follow the shared font-size modes:
-/// manual sizes scale the note text and title proportionally, AUTO fits
-/// the whole notes card (title + note) to the available area inside the
-/// SafeArea in 2D with a 14 px legibility floor for the note text.
+/// discreet edit button. The shared font-size modes drive only the note
+/// text (manual sizes use the mode's fixed size; AUTO fits the note to
+/// the area inside the SafeArea in 2D with a 14 px legibility floor) —
+/// the song title is fixed chrome: the same compact size in every mode
+/// and profile, never scaled (see [OwnNotesCard]).
 class SoundEngineerView extends ConsumerStatefulWidget {
   final SongModel song;
   final MusicianProfileEntity? activeProfile;
