@@ -14,6 +14,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.1.20",
+          "buildVersion": "20",
+          "date": "2026-12-21T07:50:01+00:00",
+          "localizedDescription": "Nowości i ulepszenia:\n- Widok Wokal (projektor / tablet): usunięto zbędną dolną rezerwę wysokości (25%), dzięki czemu slajdy wypełniają niemal 100% wysokości ekranu; rozdzielono też kontrolki rozmiaru czcionki na ekranie notatek na dwie niezależne ikony (osobno dla slajdów prezentacji oraz osobno dla notatek osobistych i zespołu).\n- Karty notatek (wszystkie role): ujednolicono nagłówek z tytułem utworu do stałego, kompaktowego rozmiaru (20 px) niezależnego od skali tekstu notatek (z zachowaniem pełnoekranowego skalowania tytułu w roli Skrzypce).\n- Sieć Wi-Fi: przywrócono wyświetlanie statusu 'Offline' w trybie lokalnym jako klikalnego skrótu do ustawień sieci i synchronizacji zespołu.\n- Windows: zaktualizowano metadane zasobów aplikacji BandSync.exe (ProductName / FileDescription), dzięki czemu Zapora systemu Windows oraz właściwości pliku wyświetlają prawidłową nazwę BandSync.",
+          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.20/BandSync.ipa",
+          "size": 10157837
+        },
+        {
           "version": "0.1.19",
           "buildVersion": "19",
           "date": "2026-12-20T14:28:09+00:00",
