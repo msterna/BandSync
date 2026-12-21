@@ -1,15 +1,15 @@
 # Specyfikacja projektu: BandSync (Prompter Sceniczny i Synchronizator Zespołu)
 
-> Dokument odzwierciedla **aktualny stan wdrożenia** aplikacji (stan na 14.12.2026).
+> Dokument odzwierciedla **aktualny stan wdrożenia** aplikacji (stan na 21.12.2026).
 
-**Stan weryfikacji (audyt kodu):** `flutter analyze` — **0 uwag**; `flutter test` — **64/64 testów przechodzi**.
+**Stan weryfikacji (audyt kodu):** `flutter analyze` — **0 uwag**; `flutter test` — **169/169 testów przechodzi**.
 
 ## 1. Platformy i fundamenty technologiczne
 - **Platformy:** iOS, Android, macOS, Windows oraz **Web** (z jednej bazy kodu Flutter 3.x, Material 3, null-safe Dart).
 - **Architektura:** feature-first (`lib/features/<nazwa>/data`, `domain`, `presentation`), logika biznesowa oderwana od UI.
 - **Zarządzanie stanem:** `flutter_riverpod` 3.5 — wyłącznie `NotifierProvider` / `AsyncNotifierProvider` (bez `StateProvider`), odczyt stanu przez `AsyncValue.when(data:, loading:, error:)`.
 - **Nawigacja:** `go_router` (route `/home`, `/song/<id>`, `/song/<id>/edit`, ekran sesji sieciowej).
-- **Baza danych:** lokalny SQLite przez `drift` — **schemat w wersji 3** (`schemaVersion = 3`), z migracjami `addColumn`.
+- **Baza danych:** lokalny SQLite przez `drift` — **schemat w wersji 4** (`schemaVersion = 4`), z migracjami `addColumn`.
 - **Wsparcie Web:** otwarcie bazy przez `open_connection_io.dart` / `open_connection_web.dart` z workerem WASM (`web/drift_worker.js` + `web/sqlite3.wasm`).
 - **Praca offline-first:** pełne działanie bez internetu i chmury. Identyfikatorem piosenki jest `UUID` (dwie różne aranżacje mogą mieć ten sam tytuł).
 - **Konfiguracja Androida (Krok 4C-1):**
@@ -19,6 +19,10 @@
   - **Tryb poziomy i wycięcie kamery:** `android:windowLayoutInDisplayCutoutMode=shortEdges` w `res/values/styles.xml` i `res/values-night/styles.xml` — aplikacja renderuje się pod wycięcie (analogicznie do Dynamic Island na iOS), a `SafeArea` konsumuje wynikające wcięcia. Kolory pasków systemowych (`statusBarColor` / `navigationBarColor`) to `#0D0D0D` — spójne z ciemnym motywem scenicznym.
   - **Ochrona przed dolnym paskiem nawigacji (3 przyciski / gesty, edge-to-edge na Android 15+):** stałe dolne elementy każdego ekranu zostają powyżej `MediaQuery.viewPaddingOf(context).bottom` — dolny pasek zakładek `PageTabBar` (role sceniczne w `SafeArea`), boczny pasek liter w Śpiewniku (lista przewijana pełnym ekranem, pasek unosi się o wcięcie), przyciski akcji (Import w `SafeArea`, „Zapisz" w `AppBar` edytora). Wyjątek celowy: Wokal — siatka stref dotyku pokrywa cały ekran. Zweryfikowane testem widgetowym `test/android_navigation_bar_test.dart` (symulacja Androida 412×915 z paskiem 48 px: wszystkie elementy `y ≤ 867`).
   - Ikony: **adaptacyjne** (API 26+) generowane przez `flutter_launcher_icons` z tego samego `assets/icon/app_icon.png` dla `adaptive_icon_background` i `adaptive_icon_foreground` + legacy `mipmap-*/ic_launcher.png` dla starszych API; `android:icon="@mipmap/ic_launcher"`.
+- **Wersja i dystrybucja (CI/CD):** wersja aplikacji pobierana dynamicznie z `app_projekt/pubspec.yaml` przez `package_info_plus` (`appVersionProvider`). Wydania uruchamia skrypt `./release.sh X.Y.Z` (katalog główny repozytorium): podbija wersję w `pubspec.yaml`, tworzy commit `chore: release vX.Y.Z` i anotowany tag `v<X.Y.Z>` (opis wydania = adnotacja taga) oraz pushuje je na `origin`. Tag `v*` uruchamia workflow **`.github/workflows/release.yml`** z trzema równoległymi jobami (osobne nazwy artefaktów, jeden GitHub Release z opisem z adnotacji taga, Flutter 3.50.3):
+  - **`release-apk`** (ubuntu-latest): `flutter analyze` + testy, odtworzenie klucza z sekretów, **podpisany `app-release.apk`** (`flutter build apk --release`) jako asset GitHub Release;
+  - **`build-ios`** (macos-latest): `flutter build ios --release --no-codesign` → spakowanie **`BandSync.ipa`** (`Payload/Runner.app`) jako asset GitHub Release oraz **automatyczna aktualizacja `apps.json`** w repozytorium (źródło SideStore: wersja, build, rozmiar IPA, URL pobrania z wydania) z push na gałąź domyślną;
+  - **`build-windows`** (windows-latest): `flutter build windows --release` → **`BandSync-windows-x64.zip`** (spakowana zawartość `Release/`) jako asset GitHub Release.
 
 ## 2. Architektura folderów
 
@@ -38,10 +42,12 @@ app_projekt/
 │   │   ├── songs/                # Śpiewnik: data (repozytorium, providery, modele SearchResults),
 │   │   │                         # presentation (songbook_screen, letter_grid, alphabet_bar,
 │   │   │                         # search_bar, song_tile)
-│   │   ├── song_viewer/          # Widok piosenki: vocalist_slides_view, instrumentalist_view,
-│   │   │                         # drummer_view, continuous_lyrics_view, musician_notes_view,
-│   │   │                         # draggable_page_view, stage_edit_gate,
-│   │   │                         # providery: font_size, metronome, live_follow
+│   │   ├── song_viewer/          # Widok piosenki: vocalist_stage_view, vocalist_slides_view,
+│   │   │                         # vocalist_notes_screen, instrumentalist_view, guitarist_view,
+│   │   │                         # drummer_view, violinist_view, sound_engineer_view,
+│   │   │                         # continuous_lyrics_view, own_notes_card, team_notes_view,
+│   │   │                         # chords_card, lyrics_text, draggable_page_view, stage_edit_gate,
+│   │   │                         # providery: font_size, metronome, live_follow, transposition
 │   │   ├── song_editor/          # Edytor utworu (repozytorium, save_song_use_case)
 │   │   ├── musician_profiles/    # Profile muzyków + notatki profilowe, profile_selection_screen,
 │   │   │                         # home_screen (zwijany AppBar)
@@ -53,33 +59,36 @@ app_projekt/
 │   │   ├── backup/               # Kopia zapasowa / eksport bazy
 │   │   └── import/               # Import .pptx/.ppsx (parser slajdów, wykrywanie duplikatów)
 │   └── main.dart                 # ProviderScope, router, globalny listener Live
-└── web/                          # drift_worker.js, sqlite3.wasm, index.html
+├── web/                          # drift_worker.js, sqlite3.wasm, index.html
+└── windows/                      # platforma Windows: Runner (metadane zasobów „BandSync”)
 ```
 
-## 3. Schemat bazy Drift (wersja schematu 3)
+## 3. Schemat bazy Drift (wersja schematu 4)
 
 | Tabela | Kolumny |
 |---|---|
 | `songs` | `id` (UUID), `title`, `lyrics` (slajdy rozdzielone `---`), **`bpm` (nullable)**, **`timeSignature`**, `createdAt`, `updatedAt` |
 | `alt_titles` | `songId` → `songs.id`, `altTitle` |
-| `chord_sets` | `songId` → `songs.id`, `key` (tonacja), `capo` (próg kapodastra), `chords` (zapis akordów), `isDefault`, **`defaultProfileIds`** (lista ID profili, dla których zestaw jest domyślny) |
+| `chord_sets` | `songId` → `songs.id`, `key` (tonacja), `capo` (próg kapodastra), `chords` (zapis akordów), `isDefault` (legacy — pierwszy zestaw jest automatycznie oznaczany; wybór w UI odbywa się per profil), **`defaultProfileIds`** (lista ID profili, dla których zestaw jest domyślny), **`visibleProfileIds` (nullable)** (lista ID profili, na ekranach których zestaw się wyświetla; `NULL` = wiersz legacy sprzed v4, repozytorium dziedziczy `defaultProfileIds`, jawna lista — w tym pusta — filtruje ściśle) |
 | `song_tags` | `songId` → `songs.id`, `tag` |
 | `musician_profiles` | `profileId` (UUID), `role`, `name` |
 | `musician_notes` | `songId` → `songs.id`, `profileId` → `musician_profiles.profileId`, `note` |
 
-Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, songs.timeSignature)`, `addColumn(chordSets, chordSets.defaultProfileIds)`.
+Migracje (`onUpgrade`): do v2 — `addColumn(songs, songs.bpm)`, `addColumn(songs, songs.timeSignature)`; do v3 — `addColumn(chordSets, chordSets.defaultProfileIds)`; do v4 — `addColumn(chordSets, chordSets.visibleProfileIds)`.
 
 ## 4. Profile muzyków (wielokrotni muzycy na jednym instrumencie)
 - Przy pierwszym uruchomieniu (oraz w ustawieniach) użytkownik tworzy/wybiera **Profil Muzyka** (`MusicianProfile`):
   - **Kategoria roli:** `Gitara`, `Instrument`, `Perkusja`, `Realizator`, `Skrzypce`, `Wokal` (układ alfabetyczny) — lista ról do wyboru pochodzi z katalogu `MusicianRole.all`; każdy inny (dowolny) zapisany profil otrzymuje pełny układ instrumentalisty. **Kompatybilność wsteczna:** starsze bazy i payloady sieciowe mogą zawierać poprzednie nazwy („Gitarzysta”, „Instrumentalista”, „Perkusista”, „Wokalista”) — wszystkie predykaty rozpoznawania ról akceptują obie formy, a helper `MusicianRole.displayName` normalizuje nazwę do bieżącego słownika (bez migracji bazy).
   - **Nazwa profilu (dowolna):** wielu muzyków na tym samym instrumencie, np. *„Gitara 1”*, *„Pianino”*, *„Wokal 1”*.
-  - Każdy profil ma własne `profileId` — do notatek (`musician_notes`), przełączników widoku i domyślnych zestawów akordów (`chord_sets.defaultProfileIds`).
+  - Każdy profil ma własne `profileId` — do notatek (`musician_notes`), przełączników widoku, domyślnych zestawów akordów (`chord_sets.defaultProfileIds`) i ich widoczności (`chord_sets.visibleProfileIds`).
 
 ## 5. Nienegocjowalne zasady muzyczne
 - **Brak automatycznej transpozycji:** każdy zestaw akordów zapisywany niezależnie przez użytkownika; widok piosenki pokazuje **zawsze oryginalną tonację i akordy** z bazy. Sceniczna transpozycja półtonowa (−12..+12, sekcja B) to wyłącznie **informacyjne ustawienie wartości instrumentu** (analogicznie do Capo dla gitarzysty) — nie przelicza niczego w aplikacji i nigdy nie modyfikuje zapisanego zestawu.
-- **Wiele zestawów akordów (`chord_sets`):** dowolna liczba zestawów na piosenkę; w edytorze każdy zestaw można przypisać jako **domyślny dla wybranych profili** (wielokrotny wybór chipów profili → `defaultProfileIds`).
+- **Wiele zestawów akordów (`chord_sets`):** dowolna liczba zestawów na piosenkę; w edytorze każdy zestaw ma dwie sekcje przypisań profili (tylko dla ról wyświetlających akordy — Gitara, Instrument):
+  - **„Wyświetlaj dla”** (`visibleProfileIds`, multiselect chipów profili) — **ścisłe filtrowanie widoczności**: zestaw otwiera się na ekranie Gitara/Instrument tylko wtedy, gdy lista profili zawiera aktywny profil; **brak przypisania = zestaw nie wyświetla się nikomu**. Kolumna nullable: `NULL` oznacza wiersz legacy sprzed v4 i wtedy repozytorium dziedziczy `defaultProfileIds` (kompatybilność wsteczna); jawna pusta lista to już pełny brak widoczności.
+  - **„Domyślny dla”** (`defaultProfileIds`) — zestaw otwierany domyślnie danemu profilowi; wybór **wzajemnie wykluczający się per profil** w obrębie zestawów utworu (zaznaczenie profilu w jednym zestawie usuwa go z pozostałych), **bez globalnego RadioButtona** — legacy kolumna `isDefault` jest utrzymywana automatycznie (pierwszy zestaw jest domyślny) i nie występuje w interfejsie.
 - **Zachowanie białych znaków:** w sekcji `chords` wszystkie spacje, wcięcia i przełamania linii zachowane co do znaku w zapisie i w edytorze (wyłącznie czcionka `monospace`, zero normalizacji w danych). Wyjątek wyświetlania: ewentualne tabulatory w tekście akordów karta renderuje jako pojedyncze spacje — `TextPainter` (pomiar AUTO) i iOS CoreText (render) używają różnych pozycji tabulatorów, a rozbieżność pomiar/render mogłaby wypchnąć dopasowany wiersz poza margines.
-- **5 trybów rozmiaru czcionki:** `AUTO` (oblicza maksymalny rozmiar w 2D — szerokość i wysokość — na bieżąco, bez przewijania; dla bardzo długich utworów obowiązuje minimum: **14.0 px tekst ciągły** — tekst pozostaje przewijalny, **6.0 px akordy monospace** — dolny próg akordów jest tak niski, że nawet bardzo długi (80–90 znaków) wiersz akordów zmieści się w pełnej bezpiecznej szerokości ekranu i karta akordów w trybie `AUTO` **nigdy nie przewija się poziomo** (przewijanie pozostaje wyłącznie siatką bezpieczeństwa dla trybów ręcznych i tekstu ciągłego poniżej 14 px. W trybie `AUTO` dopasowany wiersz **nigdy nie wychodzi poza poziome marginesy karty** — z marginesami mieści się w 100% na ekranie w pionie i poziomie, szczegóły w sekcji 6 „Bezpieczne marginesy"), `MAŁA`, `ŚREDNIA`, `DUŻA`, `BARDZO DUŻA`. Wybór zapisywany i współdzielony między wszystkimi widokami.
+- **5 trybów rozmiaru czcionki:** `AUTO` (oblicza maksymalny rozmiar w 2D — szerokość i wysokość — na bieżąco, bez przewijania; dla bardzo długich utworów obowiązuje minimum: **14.0 px tekst ciągły** — tekst pozostaje przewijalny, **6.0 px akordy monospace** — dolny próg akordów jest tak niski, że nawet bardzo długi (80–90 znaków) wiersz akordów zmieści się w pełnej bezpiecznej szerokości ekranu i karta akordów w trybie `AUTO` **nigdy nie przewija się poziomo** (przewijanie pozostaje wyłącznie siatką bezpieczeństwa dla trybów ręcznych i tekstu ciągłego poniżej 14 px. W trybie `AUTO` dopasowany wiersz **nigdy nie wychodzi poza poziome marginesy karty** — z marginesami mieści się w 100% na ekranie w pionie i poziomie, szczegóły w sekcji 6 „Bezpieczne marginesy"), `MAŁA`, `ŚREDNIA`, `DUŻA`, `BARDZO DUŻA`. Wyjątkiem są slajdy Wokalu (sekcja A): AUTO dopasowuje tekst do **pełnej wysokości slajdu** — bez rezerwy na dolny pas, z górnym limitem **300 px**, interlinią **1.1** i marginesami **5 px / 5 px**. Wybór zapisywany i współdzielony między wszystkimi widokami.
 - **Blokada wygaszania ekranu:** `wakelock_plus` aktywny w widoku piosenki.
 - **Motywy kolorystyczne:** konfigurowalne palety (`AppColorScheme`). Domyślnie: złamana biel `#EDEDED` na głębokiej czerni `#0D0D0D`, akordy `#FFB74D`.
 - **Globalna blokada edycji scenicznej:** przełącznik w Ustawieniach (`stageEditLockProvider`) blokuje otwieranie Edytora z widoku piosenki (LongPress) — komunikat „Edycja zablokowana w Ustawieniach”.
@@ -103,26 +112,32 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 
 **Reguła dopasowania AUTO (każda ścieżka obliczeń):** maksymalna szerokość wiersza = `min(szerokość skończonego constraintu, szerokość obszaru bezpiecznego)` **po odjęciu** (a) poziomych wcięć systemowych z `MediaQuery.padding` (Dynamic Island / wycięcie — w pionie iPhone'a 0 px, w poziomie ~59+20 px), (b) wszystkich poziomych marginesów widgetów/kart (`LyricsText.padding`: 16 px akordy, 20 px tekst ciągły, 24 px wokal; 24 px padding karta tytułu Skrzypiec) oraz (c) **2 px zapasu** na zaokrąglenia subpikselowe i rendering CoreText na iOS. Dzięki temu dopasowany tekst z **oboma** marginesami mieści się w 100% na ekranie (np. iPhone 393 px w pionie: akordy w przedziale `[16, 377]` px), a poziomy `SingleChildScrollView` ma przy dopasowanym tekście **zerowy zakres przewijania** — marginesy nie da się przesuwać poza krawędź ekranu (przewija tylko treści naprawdę niedopasowane: tryby ręczne — w trybie `AUTO` dzięki 6 px progowi dolnemu akordów nawet bardzo długie linie akordów się mieszczą; tekst ciągły może przewijać się poniżej 14 px). Pomiar `TextPainter` musi używać **identycznego stylu co render** (sztywne `letterSpacing: 0.0` i `fontWeight`; karta akordów: czcionka monospace — Menlo — z normalizacją tabulatorów `\t → ' '`) — bez tego `Text` (domyślnie `inherit: true`) scala styl z `DefaultTextStyle` dopiero w czasie renderowania i np. 0,25 px letterSpacing na glyph z motywu Material 3 poszerza dopasowany wiersz o szerokość marginesów (błąd wychwycony testem `chords_auto_fit_test.dart` — wąski ekran 393×852 w pionie). Wyjątek: **Wokal** — proporcjonalna siatka 5 stref dotyku pokrywa cały ekran (pełna powierzchnia, bez `SafeArea`), a treść slajdu, licznik slajdów i ikonka czcionki mają własne `SafeArea`.
 
-### A. Wokal — tryb slajdowy bez `AppBar`
-- Otwiera **widok slajdowy tekstu** (po slajdzie, bez akordów, separator `---`), z pełną nakładką **proporcjonalnej siatki 5 stref dotyku** `1/4 | 1/2 | 1/4` (pas górny i dolny po ćwierci ekranu, pas środkowy — połowa; siatka skaluje się z rozmiarem okna):
+**Karty notatek we wszystkich rolach (`OwnNotesCard`):** tytuł utworu na karcie notatek to **stały, kompaktowy element — 20 px, nigdy nie skalowany** (tak samo etykietowany nagłówek sekcji — 14 px, bold, bursztynowy); skalowaniu podlega wyłącznie treść notatki, a `AUTO` dopasowuje ją do obszaru pozostałego po odjęciu stałego tytułu i nagłówka (próg **14 px**, pomiar wewnątrz `SafeArea`). Pełnoekranowe skalowanie tytułu zachowano wyłącznie na karcie głównej roli Skrzypce (sekcja D). Skrajnie prawa karta każdego układu to **„Notatki zespołu”** (`TeamNotesView`) — sekcja F.
+
+### A. Wokal — tryb slajdowy bez `AppBar` i bez elementów sterujących
+- **Dwustronicowy widok sceniczny (`VocalistStageView`)** — pionowy `PageView`: strona 0 to widok slajdów, strona 1 ekran notatek wokalisty (`VocalistNotesScreen`). **Przesunięcie w górę ze slajdów otwiera notatki**; powrót do slajdów — przesunięcie w dół albo uchwyt powrotu u góry ekranu notatek. Osie się nie wykluczają: poziome swipe nawiguują w obrębie strony (slajdy / zakładki notatek), pionowe przełączają strony.
+- Widok slajdów otwiera **widok slajdowy tekstu** (po slajdzie, bez akordów, separator `---`) w **immersywnym pełnym ekranie** (systemowe paski ukryte; szybki swipe od krawędzi tymczasowo odsłania paski bez stałego wyjścia z pełnego ekranu), z pełną nakładką **proporcjonalnej siatki 5 stref dotyku** `1/4 | 1/2 | 1/4` (pas górny i dolny po ćwierci ekranu, pas środkowy — połowa; siatka skaluje się z rozmiarem okna):
   1. **Pas górny (1/4), lewa połowa:** **powrót do Śpiewnika** (bezpieczne wyjście także gdy Master wymusił otwarcie utworu — fallback do `/home`).
   2. **Pas górny (1/4), prawa połowa:** skok na **1. slajd** bieżącej piosenki.
   3. **Pas środkowy (1/2), lewa połowa:** poprzedni slajd; **LongPress** — otwarcie **Edytora** utworu (chyba że włączona jest globalna blokada edycji).
   4. **Pas środkowy (1/2), prawa połowa:** następny slajd; **LongPress** — otwarcie **Edytora** utworu.
   5. **Pas dolny (1/4, pełna szerokość):** włączenie **Czarnego Ekranu**.
+- Dodatkowo **szybkie przesunięcia poziome** nawiguują slajdami jak strefy środkowe: swipe w lewo — następny slajd, w prawo — poprzedni (minimalna prędkość zwolnienia 200 px/s odróżnia swipe od drgań palca przy dotknięciu strefy).
 - **Czarny Ekran** dzieli się na **2 równe strefy dotyku**: lewa — **powrót do Śpiewnika**, prawa — **powrót do bieżącego utworu** (wyłączenie Czarnego Ekranu).
-- **Brak `AppBar`** — maksymalna powierzchnia slajdu; dyskretna półprzezroczysta ikonka rozmiaru czcionki u góry (centrowana między dwoma strefami górnego pasa, nad wszystkim).
-- Tryb `AUTO` skaluje tekst **w 2D w czasie rzeczywistym** (dopasowanie do szerokości i wysokości z rezerwą na dolny pas 1/4 i licznik slajdów).
-- Licznik `Slajd X / Y` w prawym dolnym rogu; haptyka przy zmianach slajdów.
+- **Brak `AppBar` i żadnych elementów sterujących na ekranie slajdów** (czysty ekran projektora) — obie kontrolki rozmiaru czcionki znajdują się na ekranie notatek wokalisty (poniżej).
+- **AUTO w slajdach:** tekst w czystej bieli (`#FFFFFF` — maksymalny kontrast na projektorze), wyśrodkowany poziomo, dopasowywany 2D do **pełnej wysokości slajdu** — bez rezerwy na dolny pas ani licznik; górny limit **300 px** (podniesiony ze wspólnego defaultu 96 px), interlinia **1.1** (default 1.35) i marginesy **5 px / 5 px** (`maxAutoSize`/`lineHeight` w `LyricsText`).
+- **Licznik `Slajd X / Y`** — nakładka `Positioned` w prawym dolnym rogu (nie zabiera wysokości kontenerowi z tekstem; `SafeArea` omija zaokrąglone narożniki); haptyka przy zmianach slajdów.
+- **Ekran notatek wokalisty (`VocalistNotesScreen`)** — zakładki **`Notatki wokalisty | Notatki zespołu`** (`PageTabBar`, przełączanie swipe'em lub kliknięciem; notatki zespołu — sekcja F); w górnym pasku przycisk powrotu do slajdów oraz **dwie niezależne kontrolki rozmiaru czcionki** (kompaktowe, ikona `tT`/`format_size` + etykieta): **„Slajdy”** steruje tekstem rzutowanym na slajdach (`songFontSizeModeProvider`), **„Notatki”** — notatkami wokalisty i notatkami zespołu (`notesFontSizeModeProvider`); ustawienia nie wpływają na siebie wzajemnie.
 
-### B. Gitara (`GuitaristView`) / Instrument (`InstrumentalistView`) — 3 przesuwane karty
-- Wspólny dla obu ról układ: `PageView` (`DraggablePageView` — obsługa palca, myszy, trackpada i stylusa) z **startem na karcie środkowej** (`initialPage: 1`):
-  **`Tekst ← Akordy → Notatki`**
+### B. Gitara (`GuitaristView`) / Instrument (`InstrumentalistView`) — 4 przesuwane karty
+- Wspólny dla obu ról układ: `PageView` (`DraggablePageView` — obsługa palca, myszy, trackpada i stylusa) ze **startem na karcie Akordy** (`initialPage: 1`):
+  **`Tekst ← Akordy → Notatki → Notatki zespołu`**
   1. **Karta 1 – Tekst ciągły:** cały tekst utworu łącznie (slajdy łączone po usunięciu `---`).
-  2. **Karta 2 (środkowa, domyślna) – Akordy:** wybrany zestaw tonacji w czcionce `monospace` z zachowaniem 100% białych znaków; na start wybierany **zestaw domyślny profilu** (`chord_sets.defaultProfileIds`); pasek szybkiego przełączania zapisanych zestawów.
-  3. **Karta 3 – Notatki muzyka:** notatki aktywnego profilu (`songId` + `profileId`), z możliwością podejrzenia notatek innych profili.
+  2. **Karta 2 (startowa) – Akordy:** wybrany zestaw tonacji w czcionce `monospace` z zachowaniem 100% białych znaków; widoczne wyłącznie zestawy przypisane profilowi sekcją **„Wyświetlaj dla”** (`chord_sets.visibleProfileIds` — ścisłe filtrowanie, brak przypisania = brak wyświetlania); na start wybierany **zestaw domyślny profilu** (`chord_sets.defaultProfileIds`), a gdy brak — pierwszy widoczny; pasek szybkiego przełączania widocznych zestawów.
+  3. **Karta 3 – Notatki muzyka:** notatki aktywnego profilu (`songId` + `profileId`) na karcie `OwnNotesCard` ze **stałym tytułem utworu (20 px)** — edycja przez `LongPress` lub ikonkę edycji.
+  4. **Karta 4 (skrajnie prawa) – Notatki zespołu:** podgląd notatek pozostałych członków zespołu (`TeamNotesView`, sekcja F) — wyłącznie w aktywnej sesji Master/Slave.
 - **Sceniczne notatki edytowane przez `LongPress`** na karcie notatek — arkusz edycji zapisywany przez `saveMusicianNoteProvider`.
-- Dolny pasek zakładek (`PageTabBar Tekst | Akordy | Notatki`) — przełącznik widoczności per profil; po jego ukryciu karty przełączane są wyłącznie przeciąganiem.
+- Dolny pasek zakładek (`PageTabBar Tekst | Akordy | Notatki | Notatki zespołu`) — przełącznik widoczności per profil; po jego ukryciu karty przełączane są wyłącznie przeciąganiem.
 - Klikalne etykiety dolnego paska przerzucają bezpośrednio na daną kartę.
 
 **Gitara (`GuitaristView`):**
@@ -137,23 +152,30 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 - Wartość (int z zakresu **−12..+12**, domyślnie `0`) jest zapisywana **trwale per `songId` + `profileId`** w `SharedPreferences` (klucz `transposition_<songId>_<profileId>`) — tym samym kanale persystencji co flagi widoku per profil (klucze `profile_<nazwa>_<profileId>`, m.in. „Pokaż kapodaster (Capo)”); przetrwa restart aplikacji i jest niezależna dla każdego utworu oraz profilu.
 - Przy aktywnej **globalnej blokadzie edycji scenicznej** kontrolka jest nieaktywna — dotknięcie pokazuje komunikat „Edycja zablokowana w Ustawieniach”.
 
-### C. Perkusja — 3 przesuwane karty z metronomem
-- Ten sam układ 3 kart ze **startem na karcie środkowej**: **`Tekst ← Metronom → Notatki`**.
-- **Karta Metronom (środkowa):** duży odczyt **BPM** i **metrum** (`songs.bpm`, `songs.timeSignature`), **lampka mrugająca w tempie BPM**, przełącznik włącz/wyłącz metronom (`metronomeProvider`).
-- Karty Tekst i Notatki — jak u instrumentalisty; LongPress otwiera edytor (z blokadą).
+### C. Perkusja — 4 przesuwane karty z metronomem
+- Ten sam układ 4 kart ze **startem na karcie Metronom** (`initialPage: 1`): **`Tekst ← Metronom → Notatki → Notatki zespołu`**.
+- **Karta Metronom:** duży odczyt **BPM** i **metrum** (`songs.bpm`, `songs.timeSignature`), **lampka mrugająca w tempie BPM**, przełącznik włącz/wyłącz metronom (`metronomeProvider`).
+- Karty Tekst, Notatki i Notatki zespołu — jak u instrumentalisty; LongPress otwiera edytor (z blokadą).
 
-### D. Skrzypce — 3 przesuwane karty (`ViolinistView`), zoptymalizowane pod słaby wzrok
-- Ten sam układ 3 kart ze **startem na karcie środkowej**: **`Tekst ← Tytuł → Notatki`**.
-- **Karta Tytuł (środkowa, domyślna):** brak akordów; na górze — jeśli profil włączył `Tonacja` — duża, wyraźna **tonacja** wybranego zestawu (domyślny dla profilu wg `defaultProfileIds`); w części zasadniczej **tytuł piosenki, każde słowo w osobnej linii**, wyśrodkowany i skalowany 2D `AUTO` (binary search `TextPainter`) tak, że **najdłuższe słowo** maksymalnie wypełnia szerokość ekranu, a wszystkie linie mieszczą się w oknie bez przewijania; ręczne tryby czcionki wybierają rozmiar stały.
-- Karty Tekst i Notatki — jak u instrumentalisty; LongPress otwiera edytor (z blokadą).
+### D. Skrzypce — 4 przesuwane karty (`ViolinistView`), zoptymalizowane pod słaby wzrok
+- Ten sam układ 4 kart ze **startem na karcie Tytuł** (`initialPage: 1`): **`Tekst ← Tytuł → Notatki → Notatki zespołu`**.
+- **Karta Tytuł (startowa):** brak akordów; na górze — jeśli profil włączył `Tonacja` — duża, wyraźna **tonacja** wybranego zestawu (domyślny dla profilu wg `defaultProfileIds`, z widocznych zestawów); w części zasadniczej **tytuł piosenki, każde słowo w osobnej linii**, wyśrodkowany i skalowany 2D `AUTO` (binary search `TextPainter`) tak, że **najdłuższe słowo** maksymalnie wypełnia szerokość ekranu, a wszystkie linie mieszczą się w oknie bez przewijania; ręczne tryby czcionki wybierają rozmiar stały. To jedyne miejsce w aplikacji z pełnoekranowym skalowaniem tytułu — na kartach notatek tytuł jest zawsze stały (20 px).
+- Karty Tekst, Notatki i Notatki zespołu — jak u instrumentalisty; LongPress otwiera edytor (z blokadą).
 
-### E. Realizator — 2 przesuwane karty (`SoundEngineerView`)
-- Układ `DraggablePageView` z **startem na prawej karcie** (`initialPage: 1`): **`Tekst ← Notatki`**.
+### E. Realizator — 3 przesuwane karty (`SoundEngineerView`)
+- Układ `DraggablePageView` z **startem na karcie Notatki** (`initialPage: 1`): **`Tekst ← Notatki → Notatki zespołu`**.
 - **Karta 1 (lewa) – Tekst ciągły:** cały tekst utworu bez akordów (`ContinuousLyricsView`, analogicznie jak u Skrzypiec i Perkusji) — wspólne rozmiary czcionek, przewijanie i `SafeArea`; **`LongPress`** otwiera edytor utworu (z blokadą sceniczną).
-- **Karta 2 (prawa, startowa) – Notatki realizatora:** duży, wyraźny **tytuł piosenki** na górze oraz bezpośrednio poniżej sekcja **notatek realizatora** dla danego utworu i profilu (`songId` + `profileId`) z **reaktywnym odświeżaniem** — każdy zapis zwiększa `songDatabaseRevisionProvider`, więc zmiany notatek pojawiają się na ekranie bez ponownego otwierania utworu.
+- **Karta 2 (środkowa, startowa) – Notatki realizatora:** **stały, wyraźny tytuł piosenki (20 px, element chromu — nieskalowany)** na górze oraz bezpośrednio poniżej sekcja **notatek realizatora** dla danego utworu i profilu (`songId` + `profileId`) z **reaktywnym odświeżaniem** — każdy zapis zwiększa `songDatabaseRevisionProvider`, więc zmiany notatek pojawiają się na ekranie bez ponownego otwierania utworu.
 - Edycja notatek przez **`LongPress`** na karcie lub dyskretną **ikonkę edycji** obok nagłówka sekcji — arkusz edycji zapisywany przez `saveMusicianNoteProvider`. Bez aktywnego profilu `LongPress` otwiera edytor utworu (z blokadą sceniczną).
-- **Rozmiary czcionek:** karta Notatek podpięta jest do wspólnego `fontSizeProvider` — tryby ręczne (`MAŁA`, `ŚREDNIA`, `DUŻA`, `BARDZO DUŻA`) skalują proporcjonalnie tekst notatek i tytuł, a tryb `AUTO` dopasowuje całą zawartość karty (tytuł + notatki) do obszaru wewnątrz `SafeArea` w 2D (binary search `TextPainter`, identyczny styl pomiaru i renderu: sztywne `letterSpacing: 0.0`, `inherit: false`, `TextScaler.noScaling`) z dolnym progiem **14 px** dla tekstu notatek — długie notatki pozostają czytelne i przewijalne w pionie, bez wychodzenia poza poziome marginesy.
-- Dolny pasek zakładek (`PageTabBar Tekst | Notatki`) — przełącznik widoczności per profil; po jego ukryciu karty przełączane są wyłącznie przeciąganiem.
+- **Rozmiary czcionek:** tryby ręczne (`MAŁA`, `ŚREDNIA`, `DUŻA`, `BARDZO DUŻA`) skalują proporcjonalnie **treść notatek** (tytuł i nagłówek są stałym chromem), a tryb `AUTO` dopasowuje treść notatki do obszaru karty pozostałego po odjęciu stałego tytułu i nagłówka, wewnątrz `SafeArea` w 2D (binary search `TextPainter`, identyczny styl pomiaru i renderu: sztywne `letterSpacing: 0.0`, `inherit: false`, `TextScaler.noScaling`) z dolnym progiem **14 px** — długie notatki pozostają czytelne i przewijalne w pionie, bez wychodzenia poza poziome marginesy.
+- **Karta 3 (skrajnie prawa) – Notatki zespołu:** `TeamNotesView` (sekcja F) — wyłącznie w aktywnej sesji Master/Slave.
+- Dolny pasek zakładek (`PageTabBar Tekst | Notatki | Notatki zespołu`) — przełącznik widoczności per profil; po jego ukryciu karty przełączane są wyłącznie przeciąganiem.
+
+### F. Notatki zespołu (`TeamNotesView`) — skrajnie prawa karta wszystkich układów ról
+- **Czytelny sceniccznie, tylko do odczytu opis notatek pozostałych członków zespołu** dla bieżącego utworu — **agregowany przez Mastera sesji** i rozgłaszany klientom protokołem BandSync (komunikat `team_notes`; stan po stronie klienta: `teamNotesProvider` / `teamNotesForSongProvider`).
+- **Własna notatka aktywnego profilu jest odfiltrowana** — należy do edytowalnej karty `NOTATKI` i nie jest tu duplikowana.
+- **Widoczność zależna od sesji:** karta działa wyłącznie przy aktywnej sesji Master/Slave (uruchomiony serwer Mastera albo połączony Klient); poza sesją pokazuje subtelną podpowiedź, że notatki zespołu są widoczne tylko podczas połączenia; w sesji, gdy nikt nie dopisał notatek — wyraźny stan pusty.
+- **Typografia:** stały bazowy rozmiar tekstu notatek **16 px** (linia autora oraz komunikaty stanów brzegowych to chrom — nigdy nie skalują się); na ekranie notatek wokalisty podlega kontrolce **„Notatki”** (`notesFontSizeModeProvider`), w trybie `AUTO` lista zachowuje bazowy rozmiar — to przewijana lista wielu kart, nie jeden dopasowywany blok.
 
 ## 7. Śpiewnik (HomeScreen)
 - **Zwijany górny `AppBar`:** chowa się po dotknięciu ikony „oko” w rogu, a ponownie pokazuje przeciągnięciem w dół od górnej krawędzi — zwalnia placek na listę utworów.
@@ -171,10 +193,15 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 - Urządzenie-Master uruchamia lokalny serwer **`shelf` + `shelf_web_socket`** i rozgłasza się w sieci przez **mDNS/Bonjour (`bonsoir`**, typ usługi `_bandsync._tcp`).
 - Zabezpieczenie hasłem sesji; Klient podaje je tylko przy pierwszym połączeniu (token zapisywany lokalnie — `network_token_store`).
 - Karta statusu Master: adresy, stan mDNS, liczba podłączonych klientów.
+- **Notatki zespołu:** Master agreguje notatki członków zespołu per utwór i rozgłasza je Klientom komunikatem `team_notes` — źródło danych karty **„Notatki zespołu”** (sekcja 6F).
+- **Trwałe zapamiętywanie konfiguracji:** domyślne dane sesji Mastera (m.in. nazwa sesji `BandSync <profil>`) są zapisywane i wypełniają formularz przy kolejnych uruchomieniach.
 
 ### Klient
-- Tryby przy uruchomieniu: *Graj solo (Offline)*, *Uruchom jako Master*, *Podłącz do serwera (Klient)* — auto-wykrywanie po mDNS plus ręczne IP jako opcja awaryjna.
+- Tryby: *Graj solo (Offline)*, *Uruchom jako Master*, *Podłącz do serwera (Klient)* — auto-wykrywanie po mDNS plus ręczne IP jako opcja awaryjna; **wybrany tryb jest trwale zapamiętywany** (`SharedPreferences`, klucz `network_mode`) i przywracany przy uruchomieniu.
 - **Historia zapisanych serwerów:** karta „saved servers” (`savedServersProvider`) — jedno dotknięcie łączy ponownie, ikona kosza usuwa pojedynczy wpis.
+
+### Status sieci i szybki dostęp (pasek główny)
+- **Klikalny wskaźnik stanu sieci** w pasku aplikacji: przy połączeniu z sesją — status Master/Klient na zielono; w trybie lokalnym — stonowany, szary **„Offline”** (ikona `wifi_off`). Dotknięcie wskaźnika **zawsze otwiera ekran sieci i synchronizacji zespołu** — w trybie lokalnym jest to skrót do wyboru trybu i konfiguracji Mastera/Klienta.
 
 ### Współpraca na żywo (Live)
 - Komunikaty `live_song_changed` / `live_slide_changed`: wybór piosenki lub zmiana slajdu na Masterze otwiera/przesuwa utwór na wszystkich podłączonych klientach (każde urządzenie renderuje zgodnie ze swoją rolą).
@@ -203,10 +230,10 @@ Migracje do v3 (`onUpgrade`): `addColumn(songs, songs.bpm)`, `addColumn(songs, s
 - **„Użyj jako nowy profil”**: lokalny profil pozostaje bez zmian, a dla tego serwera zapisywany jest znacznik odmowy — okno nie pojawia się ponownie przy kolejnych połączeniach.
 
 ## 9. Edytor utworu i Import/Eksport
-- **Edytor (z ochroną przed utratą niezapisanych zmian):** tytuł główny, dynamiczna lista tytułów alternatywnych, tagi tematyczne, dynamiczna lista zestawów akordów (`Tonacja`, `Capo`, `Akordy`, **Domyślny zestaw dla profili** — multiselect `defaultProfileIds`), tekst piosenki (slajdy `---`) oraz notatki profilowe.
+- **Edytor (z ochroną przed utratą niezapisanych zmian):** tytuł główny, dynamiczna lista tytułów alternatywnych, tagi tematyczne, dynamiczna lista zestawów akordów (`Tonacja`, `Capo`, `Akordy` oraz — dla ról wyświetlających akordy — dwie sekcje przypisań profili: **„Wyświetlaj dla”** (multiselect `visibleProfileIds`, ścisłe filtrowanie widoczności) i **„Domyślny dla”** (`defaultProfileIds`, wzajemnie wykluczające się per profil, bez globalnego RadioButtona)), tekst piosenki (slajdy `---`) oraz notatki profilowe.
 - **Importer PowerPointa (`.pptx` / `.ppsx`):** formularz z zakresem slajdów spisu treści, odczyt hiperłączy z XML (`archive` + `xml`), grupowanie tytułów do tego samego slajdu i interaktywny monit (`RadioButton`) wyboru tytułu głównego; grouping slajdów piosenki do pola `lyrics`; wykrywanie duplikatów (`song_duplicate_detector`).
 - **Import / Eksport ZIP (`.txt` UTF-8 w formacie Funtownika):** składnia `TITLE:`, `ALT:`, `KEY:`, `CAPO:`, `CHORDS:`, `LYRICS:`, `NOTES:` z raportem i wykrywaniem duplikatów.
 - **Import / Eksport `.json`:** pełna kopia zapasowa bazy (profile i notatki włącznie).
 
 ## 10. Kluczowe zależności (stan `pubspec.yaml`)
-`flutter_riverpod ^3.5.0`, `go_router ^18.1.4`, `drift ^2.35.4` (+ `drift_dev`, `sqlite3_flutter_libs`, `sqlite3_wasm` dla Web), `bonsoir ^7.1.6`, `shelf ^1.4.3`, `shelf_web_socket ^3.0.0`, `web_socket_channel ^3.0.3`, `wakelock_plus ^1.8.2`, `file_picker`, `archive`, `xml`, `uuid`, `freezed`, `shared_preferences`.
+`flutter_riverpod ^3.5.0`, `go_router ^18.1.4`, `drift ^2.35.4` (+ `drift_dev`, `sqlite3_flutter_libs`, `sqlite3_wasm` dla Web), `bonsoir ^7.1.6`, `shelf ^1.4.3`, `shelf_web_socket ^3.0.0`, `web_socket_channel ^3.0.3`, `wakelock_plus ^1.8.2`, `package_info_plus ^10.2.2` (dynamiczna wersja aplikacji), `file_picker`, `archive`, `xml`, `uuid`, `freezed`, `shared_preferences`.
