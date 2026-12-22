@@ -216,11 +216,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         isNarrow ? '($selectedCount)' : '$selectedCount zaznaczone';
 
     return AppBar(
-      centerTitle: true,
-      title: Text(
-        counterText,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+      // Left-align the counter so it sits right next to the select-all
+      // checkbox instead of floating in the middle of the bar.
+      centerTitle: false,
+      titleSpacing: 4.0,
+      title: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          counterText,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
       ),
       leading: Tooltip(
         message: 'Zaznacz/odznacz wszystko',
