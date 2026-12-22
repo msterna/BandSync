@@ -200,7 +200,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Selection app bar is active with the counter.
-      expect(find.text('Zaznaczono: 1'), findsOneWidget);
+      expect(find.text('1 zaznaczone'), findsOneWidget);
       // The select-all control is a bare checkbox in the app bar; its label
       // lives in a tooltip, not as visible text.
       expect(find.text('Zaznacz/odznacz wszystko'), findsNothing);
@@ -250,12 +250,34 @@ void main() {
       // Tap the Beta tile (not its checkbox) to toggle it on.
       await tester.tap(find.text('Beta'));
       await tester.pumpAndSettle();
-      expect(find.text('Zaznaczono: 2'), findsOneWidget);
+      expect(find.text('2 zaznaczone'), findsOneWidget);
 
       // Tap again to toggle it off.
       await tester.tap(find.text('Beta'));
       await tester.pumpAndSettle();
-      expect(find.text('Zaznaczono: 1'), findsOneWidget);
+      expect(find.text('1 zaznaczone'), findsOneWidget);
+    });
+
+    testWidgets('a very narrow screen shows the minimal "(\$count)" counter',
+        (tester) async {
+      // Below the 360 px breakpoint the title drops the word and keeps only
+      // the parenthesized count, so the number is never clipped.
+      tester.view.physicalSize = const Size(320, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await addSong('Alpha');
+      await addSong('Beta');
+      await pumpApp(tester);
+      await enterSelectionMode(tester, 'Alpha');
+
+      expect(find.text('(1)'), findsOneWidget);
+      expect(find.text('1 zaznaczone'), findsNothing);
+
+      await tester.tap(find.text('Beta'));
+      await tester.pumpAndSettle();
+      expect(find.text('(2)'), findsOneWidget);
     });
 
     testWidgets('the select-all checkbox selects and clears all visible',
@@ -272,11 +294,11 @@ void main() {
       );
       await tester.tap(selectAll);
       await tester.pumpAndSettle();
-      expect(find.text('Zaznaczono: 3'), findsOneWidget);
+      expect(find.text('3 zaznaczone'), findsOneWidget);
 
       await tester.tap(selectAll);
       await tester.pumpAndSettle();
-      expect(find.text('Zaznaczono: 0'), findsOneWidget);
+      expect(find.text('0 zaznaczone'), findsOneWidget);
     });
 
     testWidgets('"Skasuj" is disabled with 0 selected and deletes after '
@@ -293,19 +315,19 @@ void main() {
       // Partial selection (Alpha only): the first tap selects everything.
       await tester.tap(selectAll);
       await tester.pumpAndSettle();
-      expect(find.text('Zaznaczono: 2'), findsOneWidget);
+      expect(find.text('2 zaznaczone'), findsOneWidget);
 
       // A second tap clears the selection -> Skasuj becomes greyed out.
       await tester.tap(selectAll);
       await tester.pumpAndSettle();
-      expect(find.text('Zaznaczono: 0'), findsOneWidget);
+      expect(find.text('0 zaznaczone'), findsOneWidget);
       final skasujButton = find.widgetWithText(TextButton, 'Skasuj');
       expect(tester.widget<TextButton>(skasujButton).enabled, isFalse);
 
       // Select everything and delete.
       await tester.tap(selectAll);
       await tester.pumpAndSettle();
-      expect(find.text('Zaznaczono: 2'), findsOneWidget);
+      expect(find.text('2 zaznaczone'), findsOneWidget);
       await tester.tap(skasujButton);
       await tester.pumpAndSettle();
       expect(
@@ -318,7 +340,7 @@ void main() {
       // Songs gone, selection mode left, empty-list placeholder shown.
       expect(find.text('Alpha'), findsNothing);
       expect(find.text('Beta'), findsNothing);
-      expect(find.text('Zaznaczono: 2'), findsNothing);
+      expect(find.text('2 zaznaczone'), findsNothing);
       expect(find.text('Spis treści jest pusty'), findsOneWidget);
       expect(await repository.getAllSongs(), isEmpty);
     });
@@ -344,12 +366,12 @@ void main() {
       // tap clears the selection...
       await tester.tap(selectAll);
       await tester.pumpAndSettle();
-      expect(find.text('Zaznaczono: 0'), findsOneWidget);
+      expect(find.text('0 zaznaczone'), findsOneWidget);
       // ...and the second tap selects all VISIBLE songs only: the filtered
       // list holds just Alpha, not the other two songs in the database.
       await tester.tap(selectAll);
       await tester.pumpAndSettle();
-      expect(find.text('Zaznaczono: 1'), findsOneWidget);
+      expect(find.text('1 zaznaczone'), findsOneWidget);
     });
 
     testWidgets('"Anuluj" leaves the mode without deleting', (tester) async {
@@ -360,7 +382,7 @@ void main() {
       await tester.tap(find.text('Anuluj'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Zaznaczono: 1'), findsNothing);
+      expect(find.text('1 zaznaczone'), findsNothing);
       expect(find.text('Alpha'), findsOneWidget);
       expect(await repository.getSongById(alpha.id), isNotNull);
     });
@@ -377,7 +399,7 @@ void main() {
       await Navigator.maybePop(context);
       await tester.pumpAndSettle();
 
-      expect(find.text('Zaznaczono: 1'), findsNothing);
+      expect(find.text('1 zaznaczone'), findsNothing);
       expect(find.text('Alpha'), findsOneWidget);
       expect(await repository.getSongById(alpha.id), isNotNull);
     });
@@ -398,7 +420,7 @@ void main() {
 
       // The app bar came back on its own, with the selection controls and
       // no hide (eye-off) action — it cannot be collapsed while selecting.
-      expect(find.text('Zaznaczono: 1'), findsOneWidget);
+      expect(find.text('1 zaznaczone'), findsOneWidget);
       expect(
         find.descendant(
           of: find.byType(AppBar),

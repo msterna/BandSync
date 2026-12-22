@@ -208,10 +208,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final selectedCount = selection.selectedIds.length;
     final someVisibleSelected =
         visibleIds.any(selection.selectedIds.contains);
+    // Count first, so the number is never clipped from the right: on very
+    // narrow screens only the minimal "($count)" variant fits, while standard
+    // widths show "$count zaznaczone" with a single ellipsizable line.
+    final isNarrow = MediaQuery.sizeOf(context).width < 360;
+    final counterText =
+        isNarrow ? '($selectedCount)' : '$selectedCount zaznaczone';
 
     return AppBar(
       centerTitle: true,
-      title: Text('Zaznaczono: $selectedCount'),
+      title: Text(
+        counterText,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
       leading: Tooltip(
         message: 'Zaznacz/odznacz wszystko',
         child: Checkbox(
