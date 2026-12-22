@@ -8,6 +8,7 @@ import 'package:shelf_web_socket/shelf_web_socket.dart';
 import 'package:uuid/uuid.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'package:app_projekt/features/network/data/database_sync_service.dart';
 import 'package:app_projekt/features/network/data/network_message.dart';
 import 'package:app_projekt/features/network/domain/entities/sync_song_bundle.dart';
 import 'package:app_projekt/features/network/domain/entities/team_note_entry.dart';
@@ -40,6 +41,11 @@ class _ClientConnection {
   final WebSocketChannel channel;
   String deviceName = 'Nieznany klient';
   String role = '?';
+
+  /// The musician profile this client announced in its `auth_request` (the
+  /// device's active profile); null when the client has no profile or runs
+  /// an older version.
+  String? profileId;
   bool authorized = false;
 
   /// Time of the last message received from this client (any type, `ping`
@@ -48,21 +54,68 @@ class _ClientConnection {
   DateTime lastSeen;
 }
 
+/// One in-flight sync round on the master: the client that holds the sync
+/// lock, the snapshot it uploaded and the conflicts its merge produced. The
+/// round completes when the client's `sync_ack` arrives (the master then
+/// applies the client's per-layer decisions, broadcasts the agreed snapshot
+/// and releases the lock) or when the idle fuse fires.
+class _PendingSync {
+  _PendingSync({
+    required this.clientId,
+    required this.requestId,
+    required this.snapshot,
+    required this.conflicts,
+  });
+
+  final String clientId;
+
+  /// Correlation id echoed back to the client in its `sync_payload` reply.
+  final String? requestId;
+
+  /// The snapshot the master built from its database during the round — the
+  /// state broadcast to the remaining clients once the `sync_ack` arrives.
+  final SyncSnapshot snapshot;
+
+  /// Conflicts the master's merge of the uploaded snapshot produced
+  /// (per-layer, from the master's perspective: `local` = the master's
+  /// version). Waiting for the client's decisions carried by the `sync_ack`.
+  final List<SyncConflict> conflicts;
+}
+
+/// Raw `sync_request` data of a client waiting in the FIFO queue.
+class _QueuedSyncRequest {
+  _QueuedSyncRequest({required this.requestId, required this.rawSnapshot});
+
+  final String? requestId;
+  final Object? rawSnapshot;
+}
+
 /// Local HTTP/WebSocket server that acts as the BandSync master: it verifies
 /// the session password, issues persistent session tokens, tracks connected
 /// client devices, merges client database snapshots received with
 /// `sync_request` into its own database and relays live song/slide updates
 /// to every authorized client.
+///
+/// Database synchronization is serialized with a FIFO queue and a mutex:
+/// only one client ([activeSyncClientId]) may run a sync round at a time,
+/// every other `sync_request` waits in [_syncQueue] and receives a
+/// `sync_queued` status with its position and the active device's name. The
+/// lock is released — and the next client started — when the active client's
+/// approval (`sync_ack`) arrives, when its socket breaks, or when the idle
+/// fuse ([syncLockTimeout], default 3 minutes) fires.
 class MasterServerService {
   /// [graceTimeout] is how long a client session may stay silent (no message,
   /// no `pong`) before the sweep drops it; [sweepInterval] is how often that
-  /// check runs. Both default to the protocol constants and are injectable so
-  /// tests can exercise the same code path with short windows.
+  /// check runs; [syncLockTimeout] is the safety fuse of the sync mutex. All
+  /// default to the protocol constants and are injectable so tests can
+  /// exercise the same code path with short windows.
   MasterServerService({
     Duration? graceTimeout,
     Duration? sweepInterval,
+    Duration? syncLockTimeout,
   }) : _graceTimeout = graceTimeout ?? connectionGraceTimeout,
-       _sweepInterval = sweepInterval ?? staleClientSweepInterval;
+       _sweepInterval = sweepInterval ?? staleClientSweepInterval,
+       _syncLockTimeout = syncLockTimeout ?? syncLockIdleTimeout;
 
   /// Preferred port; when busy, the next [maxPortAttempts] ports are tried.
   static const int defaultPort = 8765;
@@ -70,6 +123,7 @@ class MasterServerService {
 
   final Duration _graceTimeout;
   final Duration _sweepInterval;
+  final Duration _syncLockTimeout;
 
   final Map<String, _ClientConnection> _clients = {};
   final Set<String> _issuedTokens = {};
@@ -81,6 +135,27 @@ class MasterServerService {
   String _sessionName = 'BandSync Master';
   String? _currentSongId;
   int? _currentSlideIndex;
+
+  // -- Sync mutex + FIFO queue -------------------------------------------------
+
+  /// Id of the client currently holding the sync lock (running its sync
+  /// round), or null when the lock is free.
+  String? _activeSyncClientId;
+
+  /// Client ids waiting for the lock, in arrival order (FIFO).
+  final List<String> _syncQueue = [];
+
+  /// The sync round in flight (merge conflicts + uploaded snapshot), keyed
+  /// by the client that started it.
+  final Map<String, _PendingSync> _pendingSyncs = {};
+
+  /// Safety fuse of the active round: fires [syncLockTimeout] after the
+  /// master answered the active client's `sync_request`.
+  Timer? _syncLockTimer;
+
+  /// Raw data of the sync requests parked in [_syncQueue], keyed by client
+  /// id, so the round can be replayed for the next client in line.
+  final Map<String, _QueuedSyncRequest> _pendingRequests = {};
 
   /// Aggregated team notes per song: `songId` -> author key -> entry. The
   /// author key is the participant's active `profileId` (or a synthetic
@@ -107,7 +182,25 @@ class MasterServerService {
 
   /// Merges a client's snapshot into the master database before the reply
   /// snapshot is built. Set by the Riverpod layer through [configureSync].
-  Future<void> Function(SyncSnapshot snapshot)? snapshotMerger;
+  /// The returned result carries the conflicts the merge produced — the
+  /// master parks them in the pending sync record until the client's
+  /// `sync_ack` delivers the user's decisions.
+  Future<DatabaseSyncResult?> Function(
+    SyncSnapshot snapshot, {
+    String? protectedProfileId,
+  })?
+  snapshotMerger;
+
+  /// Applies the decisions a client sent with `sync_ack` to the conflicts the
+  /// master's merge produced for its snapshot (side inversion included — see
+  /// [DatabaseSyncService.applyClientResolutions]). Set through
+  /// [configureSync].
+  Future<void> Function(
+    List<SyncConflict> conflicts,
+    List<dynamic> resolutions,
+    String? protectedProfileId,
+  )?
+  resolutionApplier;
 
   /// Looks up a musician profile in the master database that matches the
   /// client's active profile (`profileId`, `name`, `role`) by name and role
@@ -124,10 +217,21 @@ class MasterServerService {
   /// when answering `sync_request` messages.
   void configureSync({
     required Future<SyncSnapshot>? Function()? builder,
-    Future<void> Function(SyncSnapshot snapshot)? merger,
+    Future<DatabaseSyncResult?> Function(
+      SyncSnapshot snapshot, {
+      String? protectedProfileId,
+    })?
+    merger,
+    Future<void> Function(
+      List<SyncConflict> conflicts,
+      List<dynamic> resolutions,
+      String? protectedProfileId,
+    )?
+    resolutionApplier,
   }) {
     snapshotBuilder = builder;
     snapshotMerger = merger;
+    this.resolutionApplier = resolutionApplier;
   }
 
   bool get isRunning => _server != null;
@@ -135,6 +239,22 @@ class MasterServerService {
   String get sessionName => _sessionName;
   String? get currentSongId => _currentSongId;
   int? get currentSlideIndex => _currentSlideIndex;
+
+  // -- Sync queue introspection (master UI / tests) ---------------------------
+
+  /// Id of the client holding the sync lock, null when it is free.
+  String? get activeSyncClientId => _activeSyncClientId;
+
+  /// Number of clients waiting in the FIFO sync queue.
+  int get syncQueueLength => _syncQueue.length;
+
+  /// `true` while a client is synchronizing (the lock is held).
+  bool get isSyncLocked => _activeSyncClientId != null;
+
+  /// Invoked whenever the sync lock or the FIFO queue changes (a client
+  /// starts, approves, disconnects or times out), so the master UI can show
+  /// the sync progress.
+  void Function()? onSyncQueueChanged;
 
   /// Records the song opened on the device hosting the server so the live
   /// state can be re-published to clients that connect later. A new song
@@ -363,8 +483,21 @@ class MasterServerService {
     _clientAuthorKeys.clear();
     _currentSongId = null;
     _currentSlideIndex = null;
+    _resetSyncQueueState();
     await server.close(force: true);
     onStatusChanged?.call();
+  }
+
+  /// Drops every trace of the sync mutex, the FIFO queue and the pending
+  /// rounds — used when the server stops or re-binds and all client sockets
+  /// are gone with it.
+  void _resetSyncQueueState() {
+    _syncLockTimer?.cancel();
+    _syncLockTimer = null;
+    _activeSyncClientId = null;
+    _syncQueue.clear();
+    _pendingSyncs.clear();
+    _pendingRequests.clear();
   }
 
   Handler _buildHandler() {
@@ -417,12 +550,35 @@ class MasterServerService {
     // The participant left: drop its note contributions so the "Notatki
     // zespołu" cards of the remaining devices refresh.
     _removeClientNotes(connection.id);
+    // The participant left mid-sync: release the sync mutex (or drop it from
+    // the queue) so the next client is not blocked by a dead socket.
+    final releasedLock = _dropSyncClient(connection.id);
     if (closeChannel) {
       // Closing the socket makes the client notice the break on its side and
       // start auto-reconnecting (it still holds its session token).
       unawaitedGuarded(connection.channel.sink.close());
     }
-    if (removed != null) onStatusChanged?.call();
+    if (removed != null || releasedLock) onStatusChanged?.call();
+  }
+
+  /// Drops [clientId] from the sync bookkeeping. When the client held the
+  /// sync lock, the lock is released immediately and the next queued client
+  /// starts its round. Returns `true` when anything changed.
+  bool _dropSyncClient(String clientId) {
+    var changed = false;
+    if (_activeSyncClientId == clientId) {
+      _activeSyncClientId = null;
+      _syncLockTimer?.cancel();
+      _syncLockTimer = null;
+      changed = true;
+      _startNextSync();
+    } else if (_syncQueue.remove(clientId)) {
+      changed = true;
+    }
+    if (_pendingSyncs.remove(clientId) != null) changed = true;
+    if (_pendingRequests.remove(clientId) != null) changed = true;
+    if (changed) onSyncQueueChanged?.call();
+    return changed;
   }
 
   void _handleMessage(_ClientConnection connection, Object? raw) {
@@ -443,6 +599,8 @@ class MasterServerService {
         _handleNoteUpdate(connection, message);
       case NetworkMessageType.syncRequest:
         unawaitedGuarded(_handleSyncRequest(connection, message));
+      case NetworkMessageType.syncAck:
+        unawaitedGuarded(_handleSyncAck(connection, message));
       case NetworkMessageType.ping:
         // Keep-alive probe: answer so the client knows this end is alive.
         connection.channel.sink.add(
@@ -550,6 +708,8 @@ class MasterServerService {
     // come back when they re-authenticate and re-publish.
     _teamNotes.clear();
     _clientAuthorKeys.clear();
+    // No socket survives a re-bind, so no sync round can complete either.
+    _resetSyncQueueState();
 
     HttpServer? server;
     try {
@@ -579,11 +739,15 @@ class MasterServerService {
     return server.port;
   }
 
-  /// Handles `sync_request` in both directions: merges the client's local
-  /// snapshot (attached under the `snapshot` key) into the master database,
-  /// then replies with the full resulting snapshot and distributes it to the
-  /// other connected clients, so songs added on any device reach every
-  /// device and the master.
+  /// Handles `sync_request` through the FIFO sync mutex: only one client
+  /// ([_activeSyncClientId]) may run a sync round at a time, every other
+  /// request waits in [_syncQueue] in arrival order and receives a
+  /// `sync_queued` status with its position and the active device's name.
+  /// The round itself merges the client's snapshot (attached under the
+  /// `snapshot` key) into the master database, replies with the full
+  /// resulting snapshot and spreads it to the other clients; the lock is
+  /// released when the client's `sync_ack` arrives, its socket breaks, or
+  /// the idle fuse ([_syncLockTimeout]) fires.
   Future<void> _handleSyncRequest(
     _ClientConnection connection,
     NetworkMessage message,
@@ -593,15 +757,62 @@ class MasterServerService {
     // Correlation id echoed back in the reply so the requesting client can
     // tell its own response apart from broadcasts meant for other devices.
     final requestId = message.payload['requestId'] as String?;
+    final rawSnapshot = message.payload['snapshot'];
+
+    final activeId = _activeSyncClientId;
+    if (activeId == null) {
+      // The lock is free: this client takes it and starts its round.
+      await _runSyncRound(connection, requestId, rawSnapshot);
+      return;
+    }
+    if (activeId == connection.id) {
+      // A second request from the client that already holds the lock (e.g.
+      // the user pressed "sync now" again): restart the round for it.
+      _syncLockTimer?.cancel();
+      _syncLockTimer = null;
+      _pendingSyncs.remove(connection.id);
+      await _runSyncRound(connection, requestId, rawSnapshot);
+      return;
+    }
+    // Someone else is synchronizing: queue this client behind them and
+    // remember the request so the round can be replayed when the lock frees.
+    if (!_syncQueue.contains(connection.id)) {
+      _syncQueue.add(connection.id);
+    }
+    _pendingRequests[connection.id] = _QueuedSyncRequest(
+      requestId: requestId,
+      rawSnapshot: rawSnapshot,
+    );
+    _sendSyncQueued(connection);
+    onSyncQueueChanged?.call();
+  }
+
+  /// Runs one sync round for [connection] while holding the sync lock:
+  /// merges the uploaded snapshot, builds the resulting snapshot, parks the
+  /// merge conflicts in the pending record awaiting `sync_ack`, replies to
+  /// the requester and broadcasts the snapshot to the remaining clients.
+  Future<void> _runSyncRound(
+    _ClientConnection connection,
+    String? requestId,
+    Object? rawSnapshot,
+  ) async {
+    _activeSyncClientId = connection.id;
+    _syncQueue.remove(connection.id);
+    _pendingSyncs.remove(connection.id);
+    onSyncQueueChanged?.call();
 
     // 1. Merge the client's snapshot into the master database (best effort:
-    //    a malformed payload must not break the sync round trip).
-    final rawSnapshot = message.payload['snapshot'];
+    //    a malformed payload must not break the sync round trip). The
+    //    client's active profile is protected from automatic note overwrite
+    //    (its own notes go through the Warstwa C conflict instead).
+    List<SyncConflict> conflicts = const [];
     if (rawSnapshot is Map && snapshotMerger != null) {
       try {
-        await snapshotMerger!(
+        final result = await snapshotMerger!(
           SyncSnapshot.fromJson(Map<String, dynamic>.from(rawSnapshot)),
+          protectedProfileId: connection.profileId,
         );
+        conflicts = result?.conflicts ?? const [];
       } catch (_) {
         // Ignore a failing merge; the master still answers below.
       }
@@ -617,10 +828,20 @@ class MasterServerService {
       snapshot = SyncSnapshot(sentAt: DateTime.now());
     }
 
-    // 3. Reply to the requester and spread the merged database to the other
-    //    authorized clients. The echoed `requestId` lets every recipient
-    //    match the payload against its own pending sync; payloads that do
-    //    not match are merged as background updates.
+    // 3. Park the round's conflicts until the client approves. When the
+    //    merge produced no conflicts the client acks on its own right away,
+    //    so this record usually lives only for a moment.
+    _pendingSyncs[connection.id] = _PendingSync(
+      clientId: connection.id,
+      requestId: requestId,
+      snapshot: snapshot,
+      conflicts: conflicts,
+    );
+
+    // 4. Reply to the requester and spread the merged database to the other
+    //    authorized clients. The echoed `requestId` lets the requesting
+    //    client match the payload against its own pending sync; other
+    //    clients merge it as a background update.
     final encoded = jsonEncode({
       'type': NetworkMessageType.syncPayload,
       'payload': {
@@ -634,6 +855,156 @@ class MasterServerService {
       if (client.authorized && client.id != connection.id) {
         client.channel.sink.add(encoded);
       }
+    }
+
+    // 5. Start the idle fuse: a client that never acks (app killed, user
+    //    walked away from the conflict screen) must not block the band.
+    _syncLockTimer?.cancel();
+    _syncLockTimer = Timer(_syncLockTimeout, _releaseSyncLock);
+  }
+
+  /// Handles `sync_ack` from the active client: the client approved the sync
+  /// round — its conflict-screen decisions (if any) are applied to the master
+  /// database here — after which the agreed snapshot is broadcast to every
+  /// remaining client, the sync lock is released and the next queued client
+  /// starts its round automatically.
+  Future<void> _handleSyncAck(
+    _ClientConnection connection,
+    NetworkMessage message,
+  ) async {
+    if (!connection.authorized) return;
+    // A stale ack from a client that no longer holds the lock is ignored.
+    if (_activeSyncClientId != connection.id) return;
+
+    final pending = _pendingSyncs.remove(connection.id);
+    _syncLockTimer?.cancel();
+    _syncLockTimer = null;
+
+    var agreed = pending?.snapshot;
+    if (pending != null && pending.conflicts.isNotEmpty) {
+      final resolutions = message.payload['resolutions'];
+      if (resolutions is List) {
+        await _applyClientResolutions(
+          pending,
+          resolutions,
+          connection.profileId,
+        );
+      }
+      // The decisions changed the master database: the remaining clients
+      // must receive the freshly rebuilt state, not the pre-resolution one.
+      try {
+        agreed = await snapshotBuilder?.call() ?? pending.snapshot;
+      } catch (_) {
+        agreed = pending.snapshot;
+      }
+    }
+
+    // Broadcast the agreed snapshot to every remaining client. Carries no
+    // requestId: recipients merge it in the background (echo-loop
+    // protection — their own conflict dialogs are never re-opened).
+    if (agreed != null) {
+      try {
+        broadcastSyncPayload(agreed);
+      } catch (_) {
+        // Best effort: a failed broadcast must not hold the lock.
+      }
+    }
+
+    _releaseSyncLock();
+  }
+
+  /// Releases the sync lock and automatically starts the round for the next
+  /// client waiting in the FIFO queue (if any).
+  void _releaseSyncLock() {
+    if (_activeSyncClientId == null) return;
+    _activeSyncClientId = null;
+    _syncLockTimer?.cancel();
+    _syncLockTimer = null;
+    _pendingSyncs.clear();
+    _startNextSync();
+    onSyncQueueChanged?.call();
+  }
+
+  /// Starts the sync round for the client at the head of the FIFO queue.
+  /// Clients whose socket died meanwhile are skipped.
+  void _startNextSync() {
+    while (_syncQueue.isNotEmpty) {
+      final nextId = _syncQueue.first;
+      final nextConnection = _clients[nextId];
+      if (nextConnection == null || !nextConnection.authorized) {
+        _syncQueue.removeAt(0);
+        continue;
+      }
+      final queued = _pendingRequests[nextId];
+      _pendingRequests.remove(nextId);
+      _syncQueue.removeAt(0);
+      if (queued == null) {
+        // The queued client vanished before its request could be picked up.
+        continue;
+      }
+      unawaitedGuarded(
+        _runSyncRound(nextConnection, queued.requestId, queued.rawSnapshot),
+      );
+      return;
+    }
+  }
+
+  /// Tells the queued client [connection] that its sync request is waiting
+  /// behind another device: carries the 1-based queue position and the
+  /// active device's name (plus its profile id) so the client UI can render
+  /// "Oczekiwanie na zakończenie synchronizacji urządzenia: …".
+  void _sendSyncQueued(_ClientConnection connection) {
+    final position = _syncQueue.indexOf(connection.id) + 1;
+    final activeConnection = _activeSyncClientId == null
+        ? null
+        : _clients[_activeSyncClientId!];
+    connection.channel.sink.add(
+      jsonEncode({
+        'type': NetworkMessageType.syncQueued,
+        'payload': {
+          'queuePosition': position <= 0 ? 1 : position,
+          'activeDeviceName':
+              activeConnection?.deviceName ?? 'urządzenie Master',
+          'activeProfileId': ?activeConnection?.profileId,
+        },
+      }),
+    );
+  }
+
+  /// Applies the conflict decisions the client sent with `sync_ack` to the
+  /// conflicts the master's own merge produced for this round.
+  ///
+  /// The wire values carry the CLIENT's perspective ('local' = the client's
+  /// device, 'remote' = the master), while the master's [SyncConflict] object
+  /// is the mirror image (local = master, remote = client's uploaded bundle)
+  /// — so every decision is inverted here:
+  ///  * text 'local'     → write the client's bundle over the master's song;
+  ///  * text 'remote'    → keep the master's version (no-op);
+  ///  * text 'create_new'→ insert the client's bundle as a separate song
+  ///    under a new UUID (its layers B and C are skipped, both songs live on);
+  ///  * chord 'add_new'  → insert the client's chord set as a new row;
+  ///  * chord 'replace'  → overwrite the master's set identified by
+  ///    (key, capo), merging the profile assignments; falls back to
+  ///    'add_new' when no local set matches;
+  ///  * chord 'skip'     → no-op;
+  ///  * note 'keep_local'→ write the client's note over the master's;
+  ///  * note 'use_remote'→ keep the master's note (no-op);
+  ///  * note 'merge_both'→ join both notes with a separator.
+  /// Deferred Warstwa C notes (other profiles' notes for this song, held in
+  /// [SyncConflict.remoteNotes]) are merged newest-wins afterwards, except
+  /// for the 'create_new' text decision.
+  Future<void> _applyClientResolutions(
+    _PendingSync pending,
+    List<dynamic> resolutions,
+    String? protectedProfileId,
+  ) async {
+    final applier = resolutionApplier;
+    if (applier == null) return;
+    try {
+      await applier(pending.conflicts, resolutions, protectedProfileId);
+    } catch (_) {
+      // A failing application must not hold the sync lock: the release in
+      // _handleSyncAck runs regardless.
     }
   }
 
@@ -675,6 +1046,11 @@ class MasterServerService {
     }
     if (role != null && role.isNotEmpty) {
       connection.role = role;
+    }
+    if (profileId != null && profileId.isNotEmpty) {
+      // Remembered so the sync merger can protect this profile's own notes
+      // from automatic overwrites (Warstwa C conflict handling).
+      connection.profileId = profileId;
     }
 
     String? issuedToken;

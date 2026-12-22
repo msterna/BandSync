@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:app_projekt/core/database/app_database.dart';
 import 'package:app_projekt/features/network/domain/entities/sync_song_bundle.dart';
@@ -28,7 +29,8 @@ class DatabaseSyncResult {
   /// Remote profiles this device did not know yet.
   final int profilesMerged;
 
-  /// Songs edited on both devices with different content.
+  /// Songs edited on both devices with different content, each carrying the
+  /// per-layer (tekst / akordy / notatki) conflicts awaiting a decision.
   final List<SyncConflict> conflicts;
 
   String describe() {
@@ -46,26 +48,34 @@ class DatabaseSyncResult {
 /// Service that exports the local Drift database as a [SyncSnapshot] and
 /// merges a remote snapshot into it.
 ///
-/// Merge rules (all applied inside a single `db.transaction`):
-/// - songs known only on one side are inserted with their `alt_titles`,
-///   `chord_sets` and `song_tags`;
-/// - an incoming song with an unknown `id` whose normalized title and lyrics
-///   already exist locally under another `id` never creates a duplicate
-///   `songs` row: its children (alt titles, chord sets matched by
-///   key/capo/chords, tags) are merged into the existing local song and
-///   musician notes are re-pointed to it;
-/// - musician notes merge per `(songId, profileId)` — the newer `updatedAt`
-///   wins, so notes of e.g. Guitar 1 never overwrite Pianino's notes;
-/// - musician profiles merge per `profileId` — the table has no `updatedAt`
-///   column, so the version already present locally keeps priority and
-///   unknown remote profiles are inserted;
-/// - songs present on both sides: identical content is not a conflict (and
-///   refreshes `updatedAt` when the remote is newer), differing content
-///   creates a [SyncConflict] resolved later by the user.
+/// Songs are identified across devices with the 3-priority rule
+/// ([matchSyncSongs]): exact UUID first, then the normalized title set
+/// (main title + alternative titles), and a song with no match at all is a
+/// new song inserted without asking.
+///
+/// Merge rules for a matched pair of songs (all applied inside a single
+/// `db.transaction`), checked independently per layer:
+/// - Warstwa A (tekst + metadane): identical lyrics merge alt titles, tags
+///   and tempo as set unions and refresh `updatedAt` when the remote copy is
+///   newer; differing lyrics create a [SyncConflict] the user resolves with
+///   "Wersja A / Wersja B / Utwórz nowy" — nothing is written until then;
+/// - Warstwa B (zestawy akordów): sets with identical `(key, capo, chords)`
+///   merge automatically as the union of `visibleProfileIds` and
+///   `defaultProfileIds`; every remaining remote set becomes a decision item
+///   ("Dodaj jako nowy / Zamień z zachowaniem przypisań / Pomiń");
+/// - Warstwa C (notatki): notes of other profiles always win by `updatedAt`
+///   automatically (Master -> Klient); the active profile's own note
+///   ([protectedProfileId]) conflicts resolve as "Zachowaj A / Użyj B /
+///   Połącz".
+///
+/// Musician profiles merge per `profileId` — the table has no `updatedAt`
+/// column, so the version already present locally keeps priority and
+/// unknown remote profiles are inserted.
 class DatabaseSyncService {
   DatabaseSyncService(this._database);
 
   final AppDatabase _database;
+  final Uuid _uuid = const Uuid();
 
   /// Builds a snapshot of the whole local database.
   Future<SyncSnapshot> buildSnapshot() async {
@@ -147,22 +157,31 @@ class DatabaseSyncService {
   }
 
   /// Merges the remote [remote] snapshot into the local database and returns
-  /// the summary, including unresolved song conflicts.
-  Future<DatabaseSyncResult> mergeRemoteSnapshot(SyncSnapshot remote) async {
+  /// the summary, including the per-layer unresolved song conflicts.
+  ///
+  /// [protectedProfileId] marks this device's active profile: notes of other
+  /// profiles merge automatically (newer `updatedAt` wins), while a differing
+  /// note of the protected profile becomes a Warstwa C conflict instead of
+  /// silently overwriting the local text.
+  Future<DatabaseSyncResult> mergeRemoteSnapshot(
+    SyncSnapshot remote, {
+    String? protectedProfileId,
+  }) async {
     final local = await buildSnapshot();
-    final localSongsById = {for (final song in local.songs) song.id: song};
-    // Content-based index used to detect songs that exist locally under a
-    // different UUID (same normalized title + lyrics).
-    final localSongsByContentKey = <String, SyncSongBundle>{};
-    for (final song in local.songs) {
-      localSongsByContentKey.putIfAbsent(
-        _contentKey(song.title, song.lyrics),
-        () => song,
-      );
+    // Remote notes grouped by their song id: the layer helpers read them
+    // instead of re-querying the snapshot.
+    final remoteNotesBySong = <String, List<SyncNoteBundle>>{};
+    for (final note in remote.notes) {
+      remoteNotesBySong.putIfAbsent(note.songId, () => []).add(note);
     }
-    // Remote song id -> local song id its content was merged into. Musician
-    // notes arriving for a deduplicated song are re-pointed to the local row.
+    // Remote song id -> local song id it matched (UUID or title set). Notes
+    // of a title-matched song are re-pointed to the local row so no note is
+    // ever orphaned under the remote UUID.
     final songIdRemap = <String, String>{};
+    // Local song ids that produced a Warstwa A conflict: their musician
+    // notes must not be auto-merged (the songs may still diverge into two
+    // separate songs when the user picks "Utwórz nowy").
+    final textConflictSongIds = <String>{};
 
     var songsAdded = 0;
     var songsUpdated = 0;
@@ -194,69 +213,94 @@ class DatabaseSyncService {
         profilesMerged++;
       }
 
-      // 2. Songs.
-      for (final remoteSong in remote.songs) {
-        final localSong = localSongsById[remoteSong.id];
+      // 2. Songs: 3-priority matching, then the independent layer checks.
+      final matches = matchSyncSongs(local.songs, remote.songs);
+      for (final match in matches) {
+        final remoteSong = match.remote;
+        final localSong = match.local;
 
         if (localSong == null) {
-          // Unknown id: check whether the same song already exists locally
-          // under a different UUID (identical normalized title + lyrics).
-          final existing = localSongsByContentKey[
-              _contentKey(remoteSong.title, remoteSong.lyrics)];
-          if (existing != null) {
-            // Never create a duplicate `songs` row: merge the incoming
-            // children into the existing local song instead.
-            songIdRemap[remoteSong.id] = existing.id;
-            await _mergeSongIntoExistingSong(existing.id, remoteSong);
-            continue;
-          }
-          // New song: insert it together with alt titles, chord sets and tags.
+          // Priorytet 3: brand-new song — inserted without asking.
           await _writeSongBundle(remoteSong);
           songsAdded++;
           continue;
         }
 
-        if (localSong.sameContentAs(remoteSong)) {
-          // No content conflict: refresh to the newer timestamp.
-          if (remoteSong.updatedAt.isAfter(localSong.updatedAt)) {
-            await (_database.update(
-              _database.songs,
-            )..where((row) => row.id.equals(remoteSong.id))).write(
-              SongsCompanion(updatedAt: Value(remoteSong.updatedAt)),
-            );
-            songsUpdated++;
-          }
+        songIdRemap[remoteSong.id] = localSong.id;
+
+        // Warstwa A: lyrics + metadata (title, altTitles, tags, BPM, metrum).
+        final lyricsIdentical =
+            _normalizeText(remoteSong.lyrics) == _normalizeText(localSong.lyrics);
+        final metadataIdentical = _metadataSignature(remoteSong) ==
+            _metadataSignature(localSong);
+        if (!lyricsIdentical || !metadataIdentical) {
+          // Both sides edited the song: nothing is written yet — the user
+          // decides on the conflict screen (Wersja A / Wersja B / Utwórz
+          // nowy). Layers B and C are collected on the same conflict object.
+          textConflictSongIds.add(localSong.id);
+          final localIsNewer =
+              localSong.updatedAt.isAfter(remoteSong.updatedAt);
+          conflicts.add(
+            SyncConflict(
+              songId: remoteSong.id,
+              title: remoteSong.title.isNotEmpty
+                  ? remoteSong.title
+                  : localSong.title,
+              local: localSong,
+              remote: remoteSong,
+              // Without a user decision the newer version is the safe default.
+              suggestedSide: localIsNewer
+                  ? SyncConflictSide.local
+                  : SyncConflictSide.remote,
+              chordSetConflicts: await _collectChordSetConflicts(
+                localSong,
+                remoteSong,
+              ),
+              noteConflict: await _collectNoteConflict(
+                localSongId: localSong.id,
+                remoteNotes: remoteNotesBySong[remoteSong.id] ?? const [],
+                protectedProfileId: protectedProfileId,
+              ),
+              remoteNotes: remoteNotesBySong[remoteSong.id] ?? const [],
+            ),
+          );
           continue;
         }
 
-        // Same song edited on both devices with different content.
-        final localIsNewer = localSong.updatedAt.isAfter(remoteSong.updatedAt);
-        conflicts.add(
-          SyncConflict(
-            songId: remoteSong.id,
-            title: remoteSong.title.isNotEmpty
-                ? remoteSong.title
-                : localSong.title,
-            local: localSong,
-            remote: remoteSong,
-            // Without a user decision the newer version is the safe default.
-            suggestedSide: localIsNewer
-                ? SyncConflictSide.local
-                : SyncConflictSide.remote,
-          ),
+        // Identical Warstwa A: merge the metadata children as set unions
+        // (alt titles / tags), refresh the timestamp and merge the layers
+        // that never need a decision.
+        await _mergeIdenticalTextChildren(localSong.id, remoteSong);
+        if (remoteSong.updatedAt.isAfter(localSong.updatedAt)) {
+          await (_database.update(
+            _database.songs,
+          )..where((row) => row.id.equals(localSong.id))).write(
+            SongsCompanion(updatedAt: Value(remoteSong.updatedAt)),
+          );
+          songsUpdated++;
+        }
+        songsUpdated += await _mergeChordSetsAuto(localSong, remoteSong);
+        notesMerged += await _mergeOtherProfileNotes(
+          localSongId: localSong.id,
+          remoteNotes: remoteNotesBySong[remoteSong.id] ?? const [],
+          protectedProfileId: protectedProfileId,
         );
       }
 
-      // 3. Musician notes: the newer updatedAt wins per (songId, profileId).
+      // 3. Musician notes of songs that did not produce a Warstwa A conflict
+      //    this round: other profiles merge automatically (newest wins); the
+      //    protected profile's own note is skipped here — its conflicts were
+      //    collected per matched pair above (a note whose song matched
+      //    nothing is still auto-merged for other profiles only).
+      final conflicted = textConflictSongIds;
       final localNotes = await _database.select(_database.musicianNotes).get();
       final localNotesByKey = {
         for (final note in localNotes) _noteKey(note.songId, note.profileId): note,
       };
       for (final remoteNote in remote.notes) {
-        // A note for a song merged into an existing local row must follow
-        // that row's id, otherwise it would point at a nonexistent song.
-        final targetSongId =
-            songIdRemap[remoteNote.songId] ?? remoteNote.songId;
+        final targetSongId = songIdRemap[remoteNote.songId] ?? remoteNote.songId;
+        if (conflicted.contains(targetSongId)) continue;
+        if (remoteNote.profileId == protectedProfileId) continue;
         final localNote = localNotesByKey[
             _noteKey(targetSongId, remoteNote.profileId)];
         if (localNote != null &&
@@ -287,10 +331,779 @@ class DatabaseSyncService {
     );
   }
 
+  // -- Warstwa A helpers ------------------------------------------------------
+
+  /// Normalized signature of the song metadata compared by Warstwa A (the
+  /// main title is compared separately through the title set, so it is not
+  /// part of this signature — a renamed song keeps matching by its titles).
+  static String _metadataSignature(SyncSongBundle song) => jsonEncode({
+        'bpm': song.bpm,
+        'timeSignature': song.timeSignature,
+        'altTitles': ([...song.altTitles]..sort()),
+        'tags': ([...song.tags]..sort()),
+      });
+
+  /// Merges the alt titles and tags of a song whose Warstwa A text is
+  /// identical on both sides: the union of both lists, without touching the
+  /// main title, lyrics or chord sets.
+  Future<void> _mergeIdenticalTextChildren(
+    String localSongId,
+    SyncSongBundle remoteSong,
+  ) async {
+    final existingAltTitles = await (
+      _database.select(
+        _database.altTitles,
+      )..where((row) => row.songId.equals(localSongId))
+    ).get();
+    final altTitleValues = {for (final row in existingAltTitles) row.altTitle};
+    for (final altTitle in remoteSong.altTitles) {
+      if (altTitleValues.contains(altTitle)) continue;
+      await _database
+          .into(_database.altTitles)
+          .insert(
+            AltTitlesCompanion(
+              songId: Value(localSongId),
+              altTitle: Value(altTitle),
+            ),
+            mode: InsertMode.insertOrIgnore,
+          );
+    }
+
+    final existingTags = await (
+      _database.select(
+        _database.songTags,
+      )..where((row) => row.songId.equals(localSongId))
+    ).get();
+    final tagValues = {for (final row in existingTags) row.tag};
+    for (final tag in remoteSong.tags) {
+      if (tagValues.contains(tag)) continue;
+      await _database
+          .into(_database.songTags)
+          .insert(
+            SongTagsCompanion(songId: Value(localSongId), tag: Value(tag)),
+            mode: InsertMode.insertOrIgnore,
+          );
+    }
+  }
+
+  // -- Warstwa B helpers ------------------------------------------------------
+
+  /// Identity of a chord set inside one song: the table primary key is
+  /// `(songId, key, capo)`, so `(key, capo)` alone identifies the set.
+  static String _chordSetIdentity(SyncChordSet set) => '${set.key}|${set.capo}';
+
+  static String _chordSetContent(SyncChordSet set) =>
+      '${set.key}|${set.capo}|${set.chords}';
+
+  /// Compares the chord sets of a matched pair: remote sets whose content
+  /// `(key, capo, chords)` already exists locally merge their profile
+  /// assignments automatically (returns the number of sets written), and
+  /// every remaining remote set becomes a [SyncChordSetConflict] decision
+  /// item carrying the local sets available as replacement targets.
+  Future<List<SyncChordSetConflict>> _collectChordSetConflicts(
+    SyncSongBundle localSong,
+    SyncSongBundle remoteSong,
+  ) async {
+    final localRows = await (_database.select(
+      _database.chordSets,
+    )..where((row) => row.songId.equals(localSong.id))).get();
+    final localByIdentity = {
+      for (final row in localRows) '${row.key}|${row.capo}': row,
+    };
+    final localContentKeys = {
+      for (final row in localRows) '${row.key}|${row.capo}|${row.chords}',
+    };
+
+    // Local option list for the replacement targets (stable order).
+    final localOptions = localRows
+        .map(
+          (row) => SyncChordSet(
+            key: row.key,
+            capo: row.capo,
+            chords: row.chords,
+            isDefault: row.isDefault,
+            defaultProfileIds: SyncSongBundle.decodeDefaultProfileIds(
+              row.defaultProfileIds,
+            ),
+            visibleProfileIds: row.visibleProfileIds == null
+                ? SyncSongBundle.decodeDefaultProfileIds(row.defaultProfileIds)
+                : SyncSongBundle.decodeDefaultProfileIds(row.visibleProfileIds),
+          ),
+        )
+        .toList();
+
+    final decisions = <SyncChordSetConflict>[];
+    for (final remoteSet in remoteSong.chordSets) {
+      if (localContentKeys.contains(_chordSetContent(remoteSet))) {
+        // Identical content: merge the profile assignments as a union so no
+        // profile loses visibility or default-set status.
+        final localRow = localByIdentity[_chordSetIdentity(remoteSet)];
+        if (localRow != null) {
+          await _mergeChordSetAssignments(localRow, remoteSet);
+        }
+        continue;
+      }
+      decisions.add(
+        SyncChordSetConflict(
+          remoteSet: remoteSet,
+          localOptions: List.of(localOptions),
+        ),
+      );
+    }
+    return decisions;
+  }
+
+  /// Merges one identical-content chord set: the local row keeps its content
+  /// and gains the union of both sides' `defaultProfileIds` and
+  /// `visibleProfileIds`.
+  Future<void> _mergeChordSetAssignments(
+    ChordSet localRow,
+    SyncChordSet remoteSet,
+  ) async {
+    final localDefaults = SyncSongBundle.decodeDefaultProfileIds(
+      localRow.defaultProfileIds,
+    );
+    final localVisible = localRow.visibleProfileIds == null
+        ? localDefaults
+        : SyncSongBundle.decodeDefaultProfileIds(localRow.visibleProfileIds);
+
+    final mergedDefaults = {...localDefaults, ...remoteSet.defaultProfileIds}.toList();
+    final mergedVisible = {...localVisible, ...remoteSet.visibleProfileIds}.toList();
+
+    // A legacy NULL visibility keeps its NULL semantics only while the union
+    // adds nothing; an explicit union is stored as a real list.
+    final defaultJson = jsonEncode(mergedDefaults);
+    final visibleJson = jsonEncode(mergedVisible);
+    if (defaultJson == localRow.defaultProfileIds &&
+        (localRow.visibleProfileIds == null
+            ? visibleJson == jsonEncode(localDefaults)
+            : visibleJson == localRow.visibleProfileIds)) {
+      return; // nothing changed
+    }
+    await (_database.update(
+      _database.chordSets,
+    )..where(
+      (row) =>
+          row.songId.equals(localRow.songId) &
+          row.key.equals(localRow.key) &
+          row.capo.equals(localRow.capo),
+    )).write(
+      ChordSetsCompanion(
+        defaultProfileIds: Value(defaultJson),
+        visibleProfileIds: Value(visibleJson),
+      ),
+    );
+  }
+
+  /// Auto-merges the chord sets of a song whose Warstwa A text is identical
+  /// on both sides: identical-content sets merge their assignments, sets that
+  /// exist only remotely are added (the song is in agreement, so no decision
+  /// is needed). Returns the number of written sets.
+  Future<int> _mergeChordSetsAuto(
+    SyncSongBundle localSong,
+    SyncSongBundle remoteSong,
+  ) async {
+    final localRows = await (_database.select(
+      _database.chordSets,
+    )..where((row) => row.songId.equals(localSong.id))).get();
+    final localByIdentity = {
+      for (final row in localRows) '${row.key}|${row.capo}': row,
+    };
+    final localContentKeys = {
+      for (final row in localRows) '${row.key}|${row.capo}|${row.chords}',
+    };
+
+    var written = 0;
+    for (final remoteSet in remoteSong.chordSets) {
+      if (localContentKeys.contains(_chordSetContent(remoteSet))) {
+        final localRow = localByIdentity[_chordSetIdentity(remoteSet)];
+        if (localRow != null) {
+          await _mergeChordSetAssignments(localRow, remoteSet);
+          written++;
+        }
+        continue;
+      }
+      await _database
+          .into(_database.chordSets)
+          .insert(
+            ChordSetsCompanion(
+              songId: Value(localSong.id),
+              key: Value(remoteSet.key),
+              capo: Value(remoteSet.capo),
+              chords: Value(remoteSet.chords),
+              isDefault: Value(remoteSet.isDefault),
+              defaultProfileIds: Value(jsonEncode(remoteSet.defaultProfileIds)),
+              visibleProfileIds: Value(jsonEncode(remoteSet.visibleProfileIds)),
+            ),
+            mode: InsertMode.insertOrIgnore,
+          );
+      written++;
+    }
+    return written;
+  }
+
+  // -- Warstwa C helpers ------------------------------------------------------
+
+  /// Builds the Warstwa C conflict of a matched pair: only the protected
+  /// (active) profile's own note can conflict — notes of other profiles never
+  /// reach this decision. Returns null when the notes match, when only one
+  /// side has a note, or when no profile is protected.
+  Future<SyncNoteConflict?> _collectNoteConflict({
+    required String localSongId,
+    required List<SyncNoteBundle> remoteNotes,
+    String? protectedProfileId,
+  }) async {
+    if (protectedProfileId == null) return null;
+    final localNote = await (_database.select(
+      _database.musicianNotes,
+    )
+          ..where(
+            (row) =>
+                row.songId.equals(localSongId) &
+                row.profileId.equals(protectedProfileId),
+          ))
+        .getSingleOrNull();
+    SyncNoteBundle? remoteNote;
+    for (final note in remoteNotes) {
+      if (note.profileId == protectedProfileId) {
+        remoteNote = note;
+        break;
+      }
+    }
+    final localText = localNote?.note ?? '';
+    final remoteText = remoteNote?.note ?? '';
+    if (localText == remoteText) return null;
+    if (localText.trim().isEmpty && remoteText.trim().isEmpty) return null;
+    return SyncNoteConflict(localNote: localText, remoteNote: remoteText);
+  }
+
+  /// Auto-merges the notes of profiles other than [protectedProfileId] for
+  /// one matched song: newest `updatedAt` wins per profile. Returns the
+  /// number of notes written.
+  Future<int> _mergeOtherProfileNotes({
+    required String localSongId,
+    required List<SyncNoteBundle> remoteNotes,
+    String? protectedProfileId,
+  }) async {
+    var written = 0;
+    for (final remoteNote in remoteNotes) {
+      if (remoteNote.profileId == protectedProfileId) continue;
+      final localNote = await (_database.select(
+        _database.musicianNotes,
+      )
+            ..where(
+              (row) =>
+                  row.songId.equals(localSongId) &
+                  row.profileId.equals(remoteNote.profileId),
+            ))
+          .getSingleOrNull();
+      if (localNote != null &&
+          !remoteNote.updatedAt.isAfter(localNote.updatedAt)) {
+        continue;
+      }
+      await _database
+          .into(_database.musicianNotes)
+          .insert(
+            MusicianNotesCompanion(
+              songId: Value(localSongId),
+              profileId: Value(remoteNote.profileId),
+              note: Value(remoteNote.note),
+              updatedAt: Value(remoteNote.updatedAt),
+            ),
+            mode: InsertMode.insertOrReplace,
+          );
+      written++;
+    }
+    return written;
+  }
+
   /// Writes one song bundle (replacing its children), used when a conflict is
   /// resolved by overwriting the local version with the remote one.
   Future<void> applyRemoteSong(SyncSongBundle song) async {
     await _database.transaction(() => _writeSongBundle(song));
+  }
+
+  /// Applies the user's per-layer decisions of one [conflict] atomically in
+  /// a single transaction:
+  ///
+  /// - Warstwa A: `local` keeps the local version untouched, `remote`
+  ///   overwrites the song with the remote bundle, `createNew` keeps both
+  ///   versions as separate songs — a UUID-matched pair stores the local
+  ///   version under a new UUID before the remote bundle takes over the row,
+  ///   a title-matched pair (different UUIDs) only adds the remote bundle
+  ///   (layers B and C are then skipped in both cases);
+  /// - Warstwa B: per decision item, `addNew` inserts the remote set as it
+  ///   arrived, `replace` deletes the chosen local set (matched by
+  ///   `(key, capo)`) when its identity differs from the incoming one and
+  ///   writes the remote content in its place, merging the replaced set's
+  ///   `visibleProfileIds` / `defaultProfileIds` into the result,
+  ///   `skip` changes nothing;
+  /// - Warstwa C: `keepLocal` / `useRemote` write the chosen note text,
+  ///   `mergeBoth` joins both versions with a dashed separator;
+  /// - afterwards the notes of the other profiles carried by the conflict
+  ///   merge automatically (newest `updatedAt` wins) for the surviving song.
+  ///
+  /// [protectedProfileId] marks the active profile whose own note is the
+  /// Warstwa C decision (other profiles never need a decision).
+  Future<void> applyConflictDecisions(
+    SyncConflict conflict, {
+    String? protectedProfileId,
+  }) async {
+    final textDecision = conflict.textDecision;
+    if (textDecision == null) return;
+
+    await _database.transaction(() async {
+      var survivingSongId = conflict.songId;
+
+      // Warstwa A.
+      switch (textDecision) {
+        case SyncTextDecision.local:
+          break; // the local version already is the database state
+        case SyncTextDecision.remote:
+          await _writeSongBundle(conflict.remote);
+        case SyncTextDecision.createNew:
+          // Both versions coexist as separate songs; layers B and C are
+          // skipped for this pair. A UUID-matched pair duplicates the local
+          // version under a fresh UUID first, so the remote bundle can take
+          // over the matched row. A title-matched pair already carries
+          // different UUIDs: the local row keeps its own id untouched and
+          // only the remote bundle is added under remote.id — duplicating
+          // the local song here would leave a third copy in the database.
+          if (conflict.remote.id == conflict.local.id) {
+            await _duplicateSongInTransaction(conflict.local);
+          }
+          await _writeSongBundle(conflict.remote);
+          return;
+      }
+
+      // Warstwa B: one decision per differing remote chord set.
+      for (final item in conflict.chordSetConflicts) {
+        switch (item.decision) {
+          case null:
+            break; // no decision picked: the remote set changes nothing
+          case SyncChordSetDecision.addNew:
+            await _insertChordSet(
+              songId: survivingSongId,
+              set: item.remoteSet,
+              mode: InsertMode.insertOrIgnore,
+            );
+          case SyncChordSetDecision.replace:
+            final target = item.target == null ||
+                    item.target! < 0 ||
+                    item.target! >= item.localOptions.length
+                ? null
+                : item.localOptions[item.target!];
+            if (target == null) continue;
+            // A local set already sitting at the incoming (key, capo) is
+            // overwritten by the insert below: its assignments join the
+            // merge so no profile loses visibility or default status.
+            final overwritten = item.localOptions
+                .where(
+                  (option) =>
+                      option.key == item.remoteSet.key &&
+                      option.capo == item.remoteSet.capo &&
+                      !identical(option, target),
+                )
+                .toList();
+            // The replaced set leaves the song when its identity differs
+            // from the incoming one — delete it first so "replace" never
+            // leaves two sets behind.
+            if (target.key != item.remoteSet.key ||
+                target.capo != item.remoteSet.capo) {
+              await (_database.delete(
+                _database.chordSets,
+              )..where(
+                (row) =>
+                    row.songId.equals(survivingSongId) &
+                    row.key.equals(target.key) &
+                    row.capo.equals(target.capo),
+              ))
+                  .go();
+            }
+            // The replaced set's profile assignments are merged into the
+            // incoming content, so no profile loses visibility or default
+            // status.
+            await _insertChordSet(
+              songId: survivingSongId,
+              set: SyncChordSet(
+                key: item.remoteSet.key,
+                capo: item.remoteSet.capo,
+                chords: item.remoteSet.chords,
+                isDefault: item.remoteSet.isDefault,
+                defaultProfileIds: {
+                  ...target.defaultProfileIds,
+                  for (final option in overwritten)
+                    ...option.defaultProfileIds,
+                  ...item.remoteSet.defaultProfileIds,
+                }.toList(),
+                visibleProfileIds: {
+                  ...target.visibleProfileIds,
+                  for (final option in overwritten)
+                    ...option.visibleProfileIds,
+                  ...item.remoteSet.visibleProfileIds,
+                }.toList(),
+              ),
+              mode: InsertMode.replace,
+            );
+          case SyncChordSetDecision.skip:
+            break;
+        }
+      }
+
+      // Warstwa C: the active profile's own note.
+      final noteConflict = conflict.noteConflict;
+      if (noteConflict != null && noteConflict.decision != null) {
+        final String mergedNote;
+        switch (noteConflict.decision!) {
+          case SyncNoteDecision.keepLocal:
+            mergedNote = noteConflict.localNote;
+          case SyncNoteDecision.useRemote:
+            mergedNote = noteConflict.remoteNote;
+          case SyncNoteDecision.mergeBoth:
+            final local = noteConflict.localNote.trim();
+            final remote = noteConflict.remoteNote.trim();
+            mergedNote = (local.isEmpty || remote == local)
+                ? (remote.isEmpty ? local : remote)
+                : '$local\n---\n$remote';
+        }
+        if (protectedProfileId != null && mergedNote.isNotEmpty) {
+          await _database
+              .into(_database.musicianNotes)
+              .insert(
+                MusicianNotesCompanion(
+                  songId: Value(survivingSongId),
+                  profileId: Value(protectedProfileId),
+                  note: Value(mergedNote),
+                  updatedAt: Value(DateTime.now()),
+                ),
+                mode: InsertMode.insertOrReplace,
+              );
+        }
+      }
+
+      // Deferred Warstwa C auto-merge: the notes of the other profiles that
+      // waited for the Warstwa A decision, newest `updatedAt` wins.
+      for (final remoteNote in conflict.remoteNotes) {
+        if (remoteNote.profileId == protectedProfileId) continue;
+        final localNote = await (_database.select(
+          _database.musicianNotes,
+        )
+              ..where(
+                (row) =>
+                    row.songId.equals(survivingSongId) &
+                    row.profileId.equals(remoteNote.profileId),
+              ))
+            .getSingleOrNull();
+        if (localNote != null &&
+            !remoteNote.updatedAt.isAfter(localNote.updatedAt)) {
+          continue;
+        }
+        await _database
+            .into(_database.musicianNotes)
+            .insert(
+              MusicianNotesCompanion(
+                songId: Value(survivingSongId),
+                profileId: Value(remoteNote.profileId),
+                note: Value(remoteNote.note),
+                updatedAt: Value(remoteNote.updatedAt),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+      }
+    });
+  }
+
+  /// Applies the conflict decisions a CLIENT sent with `sync_ack` to the
+  /// conflicts the master's own merge produced for the client's snapshot.
+  ///
+  /// The wire decisions carry the client's perspective ('local' = the
+  /// client's device, 'remote' = the master), while every [SyncConflict]
+  /// here is the master's mirror image (local = the master's row, remote =
+  /// the client's uploaded bundle) — so each decision is inverted:
+  ///
+  /// - Warstwa A: 'local' overwrites the master's song with the client's
+  ///   bundle (the master's id is kept), 'remote' keeps the master's row,
+  ///   'create_new' inserts the client's bundle as a separate song under
+  ///   its own id (both songs coexist, layers B and C are skipped);
+  /// - Warstwa B: 'add_new' inserts the client's chord set under the
+  ///   master's song, 'replace' deletes the master's set matched by
+  ///   `(targetKey, targetCapo)` when its identity differs from the incoming
+  ///   one and writes the client's content in its place, merging the profile
+  ///   assignments of both sets (falls back to 'add_new' when no master set
+  ///   matches), 'skip' changes nothing;
+  /// - Warstwa C: 'keep_local' writes the client's note over the master's,
+  ///   'use_remote' keeps the master's note, 'merge_both' joins both texts
+  ///   with a dashed separator;
+  /// - afterwards the deferred notes of the other profiles carried by the
+  ///   conflict merge automatically (newest `updatedAt` wins), except for
+  ///   the 'create_new' text decision.
+  ///
+  /// All decisions of one round run in a single transaction.
+  Future<void> applyClientResolutions(
+    List<SyncConflict> conflicts,
+    List<dynamic> resolutions, {
+    String? protectedProfileId,
+  }) async {
+    final bySongId = <String, Map<String, dynamic>>{};
+    for (final entry in resolutions) {
+      if (entry is! Map) continue;
+      final songId = entry['songId'] as String?;
+      if (songId == null || songId.isEmpty) continue;
+      bySongId[songId] = Map<String, dynamic>.from(entry);
+    }
+    if (bySongId.isEmpty) return;
+
+    await _database.transaction(() async {
+      for (final conflict in conflicts) {
+        final resolution = bySongId[conflict.songId];
+        if (resolution == null) continue;
+        // The master's own song keeps its id; the client's bundle is only
+        // written under it — 'create_new' splits the pair into two songs
+        // instead (the master's version may move to a fresh UUID).
+        final masterSongId = conflict.local.id;
+
+        final textDecision = switch (resolution['text'] as String?) {
+          'local' => _ClientTextOutcome.overwriteWithRemote,
+          'remote' => _ClientTextOutcome.keepMaster,
+          'create_new' => _ClientTextOutcome.splitIntoTwo,
+          _ => null,
+        };
+        if (textDecision == null) continue;
+
+        if (textDecision == _ClientTextOutcome.splitIntoTwo) {
+          // The client's version becomes a separate song on the master too;
+          // layers B and C are skipped for this pair. Symmetric with the
+          // client's applyConflictDecisions: a UUID-matched pair duplicates
+          // the master's own version under a fresh UUID first, so the
+          // client's bundle can take over the matched row. A title-matched
+          // pair already carries different UUIDs: the master's row keeps its
+          // id untouched and only the client's bundle is added under
+          // remote.id — duplicating here would leave a third copy in the
+          // database.
+          if (conflict.remote.id == conflict.local.id) {
+            await _duplicateSongInTransaction(conflict.local);
+          }
+          await _writeSongBundle(conflict.remote);
+          continue;
+        }
+        if (textDecision == _ClientTextOutcome.overwriteWithRemote) {
+          await _writeSongBundle(
+            SyncSongBundle(
+              id: masterSongId,
+              title: conflict.remote.title,
+              lyrics: conflict.remote.lyrics,
+              createdAt: conflict.remote.createdAt,
+              updatedAt: conflict.remote.updatedAt,
+              bpm: conflict.remote.bpm,
+              timeSignature: conflict.remote.timeSignature,
+              altTitles: conflict.remote.altTitles,
+              chordSets: conflict.remote.chordSets,
+              tags: conflict.remote.tags,
+            ),
+          );
+        }
+
+        // Warstwa B: one decision per differing client chord set.
+        final wireSets = resolution['chordSets'];
+        final wireSetsByIdentity = <String, Map<String, dynamic>>{};
+        if (wireSets is List) {
+          for (final entry in wireSets) {
+            if (entry is! Map) continue;
+            final key = entry['key'] as String?;
+            final capo = entry['capo'];
+            if (key == null || capo is! int) continue;
+            wireSetsByIdentity['$key|$capo'] = Map<String, dynamic>.from(entry);
+          }
+        }
+        for (final item in conflict.chordSetConflicts) {
+          final wire = wireSetsByIdentity[_chordSetIdentity(item.remoteSet)];
+          final decision = wire?['decision'] as String?;
+          switch (decision) {
+            case 'add_new':
+              await _insertChordSet(
+                songId: masterSongId,
+                set: item.remoteSet,
+                mode: InsertMode.insertOrIgnore,
+              );
+            case 'replace':
+              final targetKey = wire?['targetKey'] as String?;
+              final targetCapo = wire?['targetCapo'];
+              final target = targetKey == null || targetCapo is! int
+                  ? null
+                  : item.localOptions.where(
+                      (option) =>
+                          option.key == targetKey && option.capo == targetCapo,
+                    ).firstOrNull;
+              if (target == null) {
+                // No master set matches the client's target: add the set
+                // instead of losing it.
+                await _insertChordSet(
+                  songId: masterSongId,
+                  set: item.remoteSet,
+                  mode: InsertMode.insertOrIgnore,
+                );
+                break;
+              }
+              // A master set already sitting at the incoming (key, capo) is
+              // overwritten by the insert below: its assignments join the
+              // merge so no profile loses visibility or default status.
+              final overwritten = item.localOptions
+                  .where(
+                    (option) =>
+                        option.key == item.remoteSet.key &&
+                        option.capo == item.remoteSet.capo &&
+                        !identical(option, target),
+                  )
+                  .toList();
+              // The replaced set leaves the song when its identity differs
+              // from the incoming one — delete it first so "replace" never
+              // leaves two sets behind.
+              if (target.key != item.remoteSet.key ||
+                  target.capo != item.remoteSet.capo) {
+                await (_database.delete(
+                  _database.chordSets,
+                )..where(
+                  (row) =>
+                      row.songId.equals(masterSongId) &
+                      row.key.equals(target.key) &
+                      row.capo.equals(target.capo),
+                ))
+                    .go();
+              }
+              await _insertChordSet(
+                songId: masterSongId,
+                set: SyncChordSet(
+                  key: item.remoteSet.key,
+                  capo: item.remoteSet.capo,
+                  chords: item.remoteSet.chords,
+                  isDefault: item.remoteSet.isDefault,
+                  defaultProfileIds: {
+                    ...target.defaultProfileIds,
+                    for (final option in overwritten)
+                      ...option.defaultProfileIds,
+                    ...item.remoteSet.defaultProfileIds,
+                  }.toList(),
+                  visibleProfileIds: {
+                    ...target.visibleProfileIds,
+                    for (final option in overwritten)
+                      ...option.visibleProfileIds,
+                    ...item.remoteSet.visibleProfileIds,
+                  }.toList(),
+                ),
+                mode: InsertMode.replace,
+              );
+            default:
+              break; // 'skip' or a missing decision changes nothing
+          }
+        }
+
+        // Warstwa C: the client's active profile note.
+        final noteConflict = conflict.noteConflict;
+        final wireNote = resolution['note'] as String?;
+        if (noteConflict != null && protectedProfileId != null) {
+          String? mergedNote;
+          switch (wireNote) {
+            case 'keep_local':
+              // The client kept its own note: it wins over the master's.
+              mergedNote = noteConflict.remoteNote;
+            case 'use_remote':
+              break; // the master's note is already the database state
+            case 'merge_both':
+              final masterNote = noteConflict.localNote.trim();
+              final clientNote = noteConflict.remoteNote.trim();
+              mergedNote = (masterNote.isEmpty || clientNote == masterNote)
+                  ? (clientNote.isEmpty ? masterNote : clientNote)
+                  : '$masterNote\n---\n$clientNote';
+            default:
+              break;
+          }
+          if (mergedNote != null && mergedNote.isNotEmpty) {
+            await _database
+                .into(_database.musicianNotes)
+                .insert(
+                  MusicianNotesCompanion(
+                    songId: Value(masterSongId),
+                    profileId: Value(protectedProfileId),
+                    note: Value(mergedNote),
+                    updatedAt: Value(DateTime.now()),
+                  ),
+                  mode: InsertMode.insertOrReplace,
+                );
+          }
+        }
+
+        // Deferred Warstwa C auto-merge for the other profiles.
+        for (final remoteNote in conflict.remoteNotes) {
+          if (remoteNote.profileId == protectedProfileId) continue;
+          final localNote = await (_database.select(
+            _database.musicianNotes,
+          )
+                ..where(
+                  (row) =>
+                      row.songId.equals(masterSongId) &
+                      row.profileId.equals(remoteNote.profileId),
+                ))
+              .getSingleOrNull();
+          if (localNote != null &&
+              !remoteNote.updatedAt.isAfter(localNote.updatedAt)) {
+            continue;
+          }
+          await _database
+              .into(_database.musicianNotes)
+              .insert(
+                MusicianNotesCompanion(
+                  songId: Value(masterSongId),
+                  profileId: Value(remoteNote.profileId),
+                  note: Value(remoteNote.note),
+                  updatedAt: Value(remoteNote.updatedAt),
+                ),
+                mode: InsertMode.insertOrReplace,
+              );
+        }
+      }
+    });
+  }
+
+  /// Inserts one chord set row under [songId] with the given insert mode.
+  Future<void> _insertChordSet({
+    required String songId,
+    required SyncChordSet set,
+    required InsertMode mode,
+  }) async {
+    await _database
+        .into(_database.chordSets)
+        .insert(
+          ChordSetsCompanion(
+            songId: Value(songId),
+            key: Value(set.key),
+            capo: Value(set.capo),
+            chords: Value(set.chords),
+            isDefault: Value(set.isDefault),
+            defaultProfileIds: Value(jsonEncode(set.defaultProfileIds)),
+            visibleProfileIds: Value(jsonEncode(set.visibleProfileIds)),
+          ),
+          mode: mode,
+        );
+  }
+
+  /// Writes [song] inside the caller's transaction under a new UUID.
+  Future<String> _duplicateSongInTransaction(SyncSongBundle song) async {
+    final newId = _uuid.v4();
+    await _writeSongBundle(
+      SyncSongBundle(
+        id: newId,
+        title: song.title,
+        lyrics: song.lyrics,
+        createdAt: song.createdAt,
+        updatedAt: DateTime.now(),
+        bpm: song.bpm,
+        timeSignature: song.timeSignature,
+        altTitles: song.altTitles,
+        chordSets: song.chordSets,
+        tags: song.tags,
+      ),
+    );
+    return newId;
   }
 
   /// Merges the local musician profile [sourceProfileId] into the profile
@@ -419,102 +1232,6 @@ class DatabaseSyncService {
     });
   }
 
-  /// Merges a remote song whose content already exists locally under a
-  /// different UUID into [existingSongId], without creating a duplicate
-  /// `songs` row: alt titles, chord sets and tags missing on the existing
-  /// song are added, and its `updatedAt` is refreshed when the remote copy
-  /// is newer.
-  Future<void> _mergeSongIntoExistingSong(
-    String existingSongId,
-    SyncSongBundle remoteSong,
-  ) async {
-    final existingSong = await (_database.select(
-      _database.songs,
-    )..where((row) => row.id.equals(existingSongId))).getSingle();
-
-    // Refresh the timestamp when the incoming copy is the newer edit.
-    if (remoteSong.updatedAt.isAfter(existingSong.updatedAt)) {
-      await (_database.update(
-        _database.songs,
-      )..where((row) => row.id.equals(existingSongId))).write(
-        SongsCompanion(updatedAt: Value(remoteSong.updatedAt)),
-      );
-    }
-
-    // Alt titles: keep the ones the existing song already has, add the rest.
-    final existingAltTitles = await (
-      _database.select(
-        _database.altTitles,
-      )..where((row) => row.songId.equals(existingSongId))
-    ).get();
-    final existingAltTitleValues = {
-      for (final row in existingAltTitles) row.altTitle,
-    };
-    for (final altTitle in remoteSong.altTitles) {
-      if (existingAltTitleValues.contains(altTitle)) continue;
-      await _database
-          .into(_database.altTitles)
-          .insert(
-            AltTitlesCompanion(
-              songId: Value(existingSongId),
-              altTitle: Value(altTitle),
-            ),
-            mode: InsertMode.insertOrIgnore,
-          );
-    }
-
-    // Chord sets: skip duplicates matched by (key, capo, chords). The table
-    // primary key is (songId, key, capo), so a set with the same key and capo
-    // but different chords can never be stored twice either.
-    final existingChordSets = await (
-      _database.select(
-        _database.chordSets,
-      )..where((row) => row.songId.equals(existingSongId))
-    ).get();
-    final existingChordSetKeys = {
-      for (final row in existingChordSets)
-        '${row.key}|${row.capo}|${row.chords}',
-    };
-    for (final set in remoteSong.chordSets) {
-      final chordSetKey = '${set.key}|${set.capo}|${set.chords}';
-      if (existingChordSetKeys.contains(chordSetKey)) continue;
-      await _database
-          .into(_database.chordSets)
-          .insert(
-            ChordSetsCompanion(
-              songId: Value(existingSongId),
-              key: Value(set.key),
-              capo: Value(set.capo),
-              chords: Value(set.chords),
-              isDefault: Value(set.isDefault),
-              defaultProfileIds: Value(jsonEncode(set.defaultProfileIds)),
-              visibleProfileIds: Value(jsonEncode(set.visibleProfileIds)),
-            ),
-            mode: InsertMode.insertOrIgnore,
-          );
-    }
-
-    // Tags: add only the ones missing on the existing song.
-    final existingTags = await (
-      _database.select(
-        _database.songTags,
-      )..where((row) => row.songId.equals(existingSongId))
-    ).get();
-    final existingTagValues = {for (final row in existingTags) row.tag};
-    for (final tag in remoteSong.tags) {
-      if (existingTagValues.contains(tag)) continue;
-      await _database
-          .into(_database.songTags)
-          .insert(
-            SongTagsCompanion(
-              songId: Value(existingSongId),
-              tag: Value(tag),
-            ),
-            mode: InsertMode.insertOrIgnore,
-          );
-    }
-  }
-
   /// Maps [sourceProfileId] to [targetProfileId] in a list of profile ids,
   /// de-duplicating the result (used when two profiles are merged).
   static List<String> _repointProfileIds(
@@ -534,15 +1251,6 @@ class DatabaseSyncService {
   /// surrounding whitespace and lowercases.
   static String _normalizeText(String text) =>
       text.replaceAll('\r\n', '\n').trim().toLowerCase();
-
-  /// Separator that cannot appear in normalized text, so content keys of two
-  /// different songs never collide.
-  static final String _contentKeySeparator = String.fromCharCode(0);
-
-  /// Content identity of a song: normalized main title plus normalized lyrics.
-  /// Two songs sharing this key are the same song even under different UUIDs.
-  static String _contentKey(String title, String lyrics) =>
-      '${_normalizeText(title)}$_contentKeySeparator${_normalizeText(lyrics)}';
 
   Future<void> _writeSongBundle(SyncSongBundle song) async {
     await _database
@@ -608,4 +1316,18 @@ class DatabaseSyncService {
 
   static String _noteKey(String songId, String profileId) =>
       '$songId#$profileId';
+}
+
+/// Outcome of the Warstwa A decision a client sent with `sync_ack`, seen from
+/// the master's database.
+enum _ClientTextOutcome {
+  /// The client kept its own version: overwrite the master's song content.
+  overwriteWithRemote,
+
+  /// The client accepted the master's version: keep the master's row.
+  keepMaster,
+
+  /// "Utwórz nowy": the client's version becomes a separate song, both
+  /// coexist and layers B/C are skipped.
+  splitIntoTwo,
 }

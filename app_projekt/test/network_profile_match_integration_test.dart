@@ -60,8 +60,10 @@ void main() {
         final server = MasterServerService();
         server.configureSync(
           builder: () => DatabaseSyncService(masterDb).buildSnapshot(),
-          merger: (snapshot) =>
-              DatabaseSyncService(masterDb).mergeRemoteSnapshot(snapshot),
+          merger: (snapshot, {protectedProfileId}) =>
+              DatabaseSyncService(
+                masterDb,
+              ).mergeRemoteSnapshot(snapshot, protectedProfileId: protectedProfileId),
         );
         server.profileMatcher = ({
           required String profileId,

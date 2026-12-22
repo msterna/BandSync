@@ -73,6 +73,19 @@ class SyncSongBundle {
     }
   }
 
+  /// Normalized identity of the song used for cross-UUID matching: the
+  /// trimmed, lowercased main title plus every alternative title (also
+  /// trimmed and lowercased). Two songs whose title sets intersect are
+  /// candidates for the same song even under different UUIDs.
+  Set<String> titleSet() {
+    final normalized = <String>{};
+    for (final candidate in [title, ...altTitles]) {
+      final value = candidate.trim().toLowerCase();
+      if (value.isNotEmpty) normalized.add(value);
+    }
+    return normalized;
+  }
+
   /// Canonical textual form of the song content, used to decide whether two
   /// versions of the same song differ. `updatedAt` and timestamps are not
   /// part of the content.
@@ -300,22 +313,234 @@ enum SyncConflictSide {
   remote,
 }
 
-/// One song edited on both devices with different content, waiting for a
-/// human decision resolved on the [SyncConflictDiffScreen].
+// ---------------------------------------------------------------------------
+// Cross-device song matching (UUID -> title set -> new song)
+// ---------------------------------------------------------------------------
+
+/// How a remote song was matched against the local database during sync.
+enum SyncSongMatchKind {
+  /// Exact `song.id` match (Priorytet 1).
+  uuid,
+
+  /// Different UUIDs but the normalized title sets intersect (Priorytet 2:
+  /// main title + alternative titles).
+  title,
+
+  /// No UUID and no title match: a brand-new song, added without asking
+  /// (Priorytet 3).
+  newRemote,
+}
+
+/// One remote song together with the local song it matched (null when the
+/// remote song is new).
+class SyncSongMatch {
+  const SyncSongMatch({
+    required this.remote,
+    required this.kind,
+    this.local,
+  });
+
+  final SyncSongBundle remote;
+  final SyncSongBundle? local;
+  final SyncSongMatchKind kind;
+}
+
+/// Matches every remote song against the local songs with the 3-priority
+/// rule:
+/// 1. exact `id` (UUID) match;
+/// 2. otherwise the first not-yet-matched local song whose normalized title
+///    set (`title` + `altTitles`, trimmed + lowercased) intersects the
+///    remote song's — device A may hold the main title "Wino" while device B
+///    holds "Niech mnie ucałuje" with the alternative title "Wino";
+/// 3. no match at all: the remote song is new ([SyncSongMatchKind.newRemote]).
+///
+/// Matching is 1:1 — a local song is consumed by at most one remote song,
+/// so two remote songs sharing a title never merge into the same local row.
+List<SyncSongMatch> matchSyncSongs(
+  List<SyncSongBundle> localSongs,
+  List<SyncSongBundle> remoteSongs,
+) {
+  final localById = {for (final song in localSongs) song.id: song};
+  final consumedLocalIds = <String>{};
+  final matches = <SyncSongMatch>[];
+
+  for (final remoteSong in remoteSongs) {
+    final byUuid = localById[remoteSong.id];
+    if (byUuid != null && !consumedLocalIds.contains(byUuid.id)) {
+      consumedLocalIds.add(byUuid.id);
+      matches.add(
+        SyncSongMatch(remote: remoteSong, kind: SyncSongMatchKind.uuid, local: byUuid),
+      );
+      continue;
+    }
+    final remoteTitles = remoteSong.titleSet();
+    SyncSongBundle? byTitle;
+    if (remoteTitles.isNotEmpty) {
+      for (final localSong in localSongs) {
+        if (consumedLocalIds.contains(localSong.id)) continue;
+        if (localSong.titleSet().intersection(remoteTitles).isNotEmpty) {
+          byTitle = localSong;
+          break;
+        }
+      }
+    }
+    if (byTitle != null) {
+      consumedLocalIds.add(byTitle.id);
+      matches.add(
+        SyncSongMatch(remote: remoteSong, kind: SyncSongMatchKind.title, local: byTitle),
+      );
+      continue;
+    }
+    matches.add(SyncSongMatch(remote: remoteSong, kind: SyncSongMatchKind.newRemote));
+  }
+  return matches;
+}
+
+// ---------------------------------------------------------------------------
+// 3-layer conflict resolution (Warstwa A: tekst, B: akordy, C: notatki)
+// ---------------------------------------------------------------------------
+
+/// Warstwa A — decision for a song whose lyrics (or song metadata) differ
+/// between the two devices.
+enum SyncTextDecision {
+  /// Keep the local version (urządzenie A).
+  local,
+
+  /// Use the remote / master version (urządzenie B).
+  remote,
+
+  /// Keep both: the local song becomes a separate song with its own UUID
+  /// (layers B and C of the pair are then skipped).
+  createNew,
+}
+
+/// Warstwa B — decision for one chord set that differs between the devices.
+enum SyncChordSetDecision {
+  /// Add the remote set as a new set of the song (keeps its own
+  /// `visibleProfileIds` / `defaultProfileIds`).
+  addNew,
+
+  /// Replace one of the local sets with the remote one (the replaced set's
+  /// profile assignments are merged into the result).
+  replace,
+
+  /// Skip: keep the local set untouched.
+  skip,
+}
+
+/// Warstwa C — decision for the active profile's own note when both devices
+/// edited it differently. Notes of other profiles never reach this decision:
+/// they always sync automatically Master -> Klient.
+enum SyncNoteDecision {
+  /// Keep the local note (urządzenie A).
+  keepLocal,
+
+  /// Use the remote / master note (urządzenie B).
+  useRemote,
+
+  /// Join both versions into one note, separated by a line of dashes.
+  mergeBoth,
+}
+
+/// One chord set of a [SyncConflict] awaiting a Warstwa B decision, together
+/// with the local sets the user may pick as the replacement target.
+class SyncChordSetConflict {
+  SyncChordSetConflict({
+    required this.remoteSet,
+    required this.localOptions,
+    this.decision,
+    this.target,
+  });
+
+  /// The set received from the other device.
+  final SyncChordSet remoteSet;
+
+  /// Local chord sets of the same song the remote set may replace (empty
+  /// when the song has no local sets — then only [SyncChordSetDecision.addNew]
+  /// and [SyncChordSetDecision.skip] apply).
+  final List<SyncChordSet> localOptions;
+
+  /// The user's choice; `null` until picked on the conflict screen.
+  SyncChordSetDecision? decision;
+
+  /// Index in [localOptions] of the set chosen as the replacement target
+  /// (only meaningful with [SyncChordSetDecision.replace]).
+  int? target;
+}
+
+/// Warstwa C state of a [SyncConflict]: the active profile's own note differs
+/// between the devices.
+class SyncNoteConflict {
+  SyncNoteConflict({required this.localNote, required this.remoteNote});
+
+  final String localNote;
+  final String remoteNote;
+
+  SyncNoteDecision? decision;
+}
+
+/// One song edited on both devices during a database sync, waiting for the
+/// user's per-layer decisions resolved on the `SyncConflictDiffScreen`.
+///
+/// A conflict carries up to three independent layers:
+/// - Warstwa A (tekst / metadane) — always present when the lyrics differ;
+/// - Warstwa B (zestawy akordów) — one [SyncChordSetConflict] per differing
+///   remote set;
+/// - Warstwa C (własne notatki) — present only when the active profile's own
+///   note differs on both devices.
 class SyncConflict {
-  const SyncConflict({
+  SyncConflict({
     required this.songId,
     required this.title,
     required this.local,
     required this.remote,
     this.suggestedSide = SyncConflictSide.remote,
-  });
+    this.textDecision,
+    List<SyncChordSetConflict> chordSetConflicts = const [],
+    this.noteConflict,
+    this.remoteNotes = const [],
+  }) : chordSetConflicts = List.of(chordSetConflicts);
 
+  /// Id of the song on the remote side (the master's / the other device's
+  /// database row the conflict was detected against).
   final String songId;
   final String title;
   final SyncSongBundle local;
   final SyncSongBundle remote;
 
+  /// Every note of the remote side for the matched pair's song (all
+  /// profiles). Kept while the Warstwa A decision is pending: notes of other
+  /// profiles are merged automatically once the surviving song is decided
+  /// ("Utwórz nowy" skips them), and the master applies the client's
+  /// decisions with exactly these notes.
+  final List<SyncNoteBundle> remoteNotes;
+
   /// Which version is newer; offered as the default choice in the UI.
   final SyncConflictSide suggestedSide;
+
+  /// Warstwa A decision; `null` until the user picks one.
+  SyncTextDecision? textDecision;
+
+  /// Warstwa B decisions, one per differing remote chord set.
+  final List<SyncChordSetConflict> chordSetConflicts;
+
+  /// Warstwa C conflict of the active profile's own note (null when the
+  /// notes match or only one side has a note).
+  SyncNoteConflict? noteConflict;
+
+  /// `true` when every layer that requires a decision has one. The
+  /// `createNew` Warstwa A decision skips layers B and C for this pair
+  /// entirely, so no further decision is needed then.
+  bool get isResolved {
+    final text = textDecision;
+    if (text == null) return false;
+    if (text == SyncTextDecision.createNew) return true;
+    final chordsDecided = chordSetConflicts.every(
+      (item) =>
+          item.decision != null &&
+          (item.decision != SyncChordSetDecision.replace || item.target != null),
+    );
+    final noteDecided = noteConflict == null || noteConflict!.decision != null;
+    return chordsDecided && noteDecided;
+  }
 }

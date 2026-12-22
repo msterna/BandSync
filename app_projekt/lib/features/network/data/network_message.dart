@@ -22,6 +22,22 @@ abstract final class NetworkMessageType {
   /// Server -> client: sync payload (placeholder until full SQL sync lands).
   static const String syncPayload = 'sync_payload';
 
+  /// Server -> client: the client's `sync_request` is waiting behind the
+  /// client that currently holds the master's sync lock. Payload carries
+  /// `queuePosition` (1-based) and `activeDeviceName` so the client UI can
+  /// render "Oczekiwanie na zakończenie synchronizacji urządzenia: …" with
+  /// the active device's name.
+  static const String syncQueued = 'sync_queued';
+
+  /// Client -> server: the sync round is approved on the client side — the
+  /// client merged the master's snapshot (after resolving any conflicts on
+  /// its decision screen, or straight away when nothing conflicted). The
+  /// master persists the agreed state, broadcasts the updated snapshot to
+  /// the remaining clients, releases the sync lock and starts the next
+  /// client in the FIFO queue. Payload carries the echoed `requestId` and
+  /// optional `resolutions` (per-conflict 3-layer decisions).
+  static const String syncAck = 'sync_ack';
+
   /// Server -> client: the master knows a musician profile with the same
   /// name and role (case-insensitive) as the client's active profile, but
   /// under a different `profileId`. Payload carries `matchedProfileId`,
@@ -88,6 +104,20 @@ const Duration staleClientSweepInterval = Duration(minutes: 1);
 /// socket survived the sleep; silence longer than this means the OS closed
 /// it, so auto-reconnect takes over.
 const Duration resumePongTimeout = Duration(seconds: 5);
+
+/// Safety fuse of the master's sync lock: while one client holds the lock
+/// (verifying / resolving conflicts on its decision screen), the master waits
+/// at most this long for its approval (`sync_ack`). After the fuse the lock
+/// is released and the next client of the FIFO queue starts, so a client
+/// that never answers (closed the app, left the conflict screen) can never
+/// stall the whole queue.
+const Duration syncLockIdleTimeout = Duration(minutes: 3);
+
+/// How long the client waits for its `sync_request` to be answered while it
+/// may be queued behind other clients (each of them may hold the lock for up
+/// to [syncLockIdleTimeout]): comfortably longer than the fuse so the queue
+/// always gets a chance to move.
+const Duration syncRequestTimeout = Duration(minutes: 10);
 
 /// A single JSON message of the BandSync wire protocol: a [type] discriminator
 /// plus a free-form [payload] map.

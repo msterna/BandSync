@@ -104,6 +104,7 @@ class ClientStatus {
     this.lastSyncSummary,
     this.lastSyncAt,
     this.lastSyncError,
+    this.syncQueueMessage,
     this.pendingProfileMatch,
   });
 
@@ -133,6 +134,12 @@ class ClientStatus {
   final DateTime? lastSyncAt;
   final String? lastSyncError;
 
+  /// Status shown while the master serializes syncs: the client's `sync_request`
+  /// is waiting in the FIFO queue behind another device (message from the
+  /// `sync_queued` status, e.g. "Oczekiwanie na zakończenie synchronizacji
+  /// urządzenia: …"); `null` when the client is not queued.
+  final String? syncQueueMessage;
+
   /// Profile match reported by the master for the currently connected
   /// server, awaiting the user's merge decision; `null` once answered or
   /// when no match exists.
@@ -156,10 +163,12 @@ class ClientStatus {
     String? lastSyncSummary,
     DateTime? lastSyncAt,
     String? lastSyncError,
+    String? syncQueueMessage,
     PendingProfileMatch? pendingProfileMatch,
     bool clearConnection = false,
     bool clearLiveSlideIndex = false,
     bool clearProfileMatch = false,
+    bool clearSyncQueueMessage = false,
   }) {
     return ClientStatus(
       discoveryActive: discoveryActive ?? this.discoveryActive,
@@ -179,6 +188,9 @@ class ClientStatus {
       lastSyncSummary: lastSyncSummary ?? this.lastSyncSummary,
       lastSyncAt: lastSyncAt ?? this.lastSyncAt,
       lastSyncError: lastSyncError,
+      syncQueueMessage: clearSyncQueueMessage
+          ? null
+          : (syncQueueMessage ?? this.syncQueueMessage),
       pendingProfileMatch: clearProfileMatch
           ? null
           : (pendingProfileMatch ?? this.pendingProfileMatch),
@@ -365,14 +377,27 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
         .setForSong(songId, notes);
     // Answer `sync_request` messages with a full database snapshot built
     // from the local Drift database, and merge any snapshot attached by a
-    // client into this device's database before answering.
+    // client into this device's database before answering. The merge result
+    // (including per-layer conflicts) is parked until the client's `sync_ack`
+    // carries its decisions, which the applier below writes into the database.
     _service.configureSync(
       builder: () async =>
           DatabaseSyncService(ref.read(appDatabaseProvider)).buildSnapshot(),
-      merger: (snapshot) async => DatabaseSyncService(
+      merger: (snapshot, {protectedProfileId}) async => DatabaseSyncService(
         ref.read(appDatabaseProvider),
-      ).mergeRemoteSnapshot(snapshot),
+      ).mergeRemoteSnapshot(snapshot, protectedProfileId: protectedProfileId),
+      resolutionApplier: (conflicts, resolutions, protectedProfileId) async {
+        await DatabaseSyncService(
+          ref.read(appDatabaseProvider),
+        ).applyClientResolutions(
+          conflicts,
+          resolutions,
+          protectedProfileId: protectedProfileId,
+        );
+      },
     );
+    // The master screen can show that a sync round is in flight.
+    _service.onSyncQueueChanged = _emitStatus;
     // Answer `profile_match` hints: look up a local profile with the same
     // name and role (case-insensitive) as the connecting client's active
     // profile, under a different `profileId`.
@@ -685,6 +710,11 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   String? _lastSyncSummary;
   DateTime? _lastSyncAt;
   String? _lastSyncError;
+
+  /// Status text shown while this client waits in the master's FIFO sync
+  /// queue (set from the `sync_queued` message, cleared when the round trip
+  /// finishes or the connection drops).
+  String? _syncQueueMessage;
   PendingProfileMatch? _pendingProfileMatch;
 
   /// Per-connection profile-match verdict gate: completed when the master
@@ -724,6 +754,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       lastSyncSummary: _lastSyncSummary,
       lastSyncAt: _lastSyncAt,
       lastSyncError: _lastSyncError,
+      syncQueueMessage: _syncQueueMessage,
       pendingProfileMatch: _pendingProfileMatch,
     );
   }
@@ -1153,11 +1184,19 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
           },
         ),
       );
+      // The master serializes syncs with a FIFO queue: while another device
+      // holds the lock, this request waits. The generous timeout covers the
+      // queue wait (the `sync_queued` statuses keep the UI informed); a real
+      // hang is broken by the master's idle fuse or by disconnecting.
       final result = await completer.future.timeout(
-        const Duration(seconds: 20),
+        syncRequestTimeout,
         onTimeout: () => throw TimeoutException('Serwer nie wysłał danych'),
       );
-      final merged = await service.mergeRemoteSnapshot(result);
+      final activeProfile = ref.read(activeMusicianProfileProvider).value;
+      final merged = await service.mergeRemoteSnapshot(
+        result,
+        protectedProfileId: activeProfile?.profileId,
+      );
       final conflictNotifier = ref.read(syncConflictsProvider.notifier);
       conflictNotifier.replaceConflicts(merged.conflicts);
       // Song/note family providers refresh reactively through Drift's
@@ -1167,6 +1206,13 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       _lastSyncAt = DateTime.now();
       _lastSyncError = null;
       _syncState = SyncState.success;
+      // A conflict-free round is approved immediately: the master releases
+      // its sync lock on the `sync_ack` and starts the next queued client.
+      // Rounds with conflicts stay pending until the user resolves them on
+      // the diff screen (SyncConflictsNotifier sends the ack then).
+      if (merged.conflicts.isEmpty) {
+        await sendSyncAckWithResolutions(const []);
+      }
     } catch (error) {
       _lastSyncError = 'Synchronizacja nie powiodła się: $error';
       _syncState = SyncState.error;
@@ -1174,8 +1220,22 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       _pendingSyncRequest = false;
       _pendingSyncResponse = null;
       _pendingSyncRequestId = null;
+      _syncQueueMessage = null;
       _emit();
     }
+  }
+
+  /// Sends `sync_ack` to the master, optionally carrying the wire-format
+  /// conflict [resolutions] the user chose on the diff screen. The master
+  /// applies them (with the side inversion) and releases its sync lock.
+  Future<void> sendSyncAckWithResolutions(List<dynamic> resolutions) async {
+    if (!_service.isConnected) return;
+    _service.send(
+      NetworkMessage(
+        type: NetworkMessageType.syncAck,
+        payload: {'resolutions': resolutions},
+      ),
+    );
   }
 
   /// Response future of the sync currently in flight; set while
@@ -1308,6 +1368,20 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
         );
       case NetworkMessageType.syncPayload:
         unawaitedGuarded(_handleSyncPayload(message));
+      case NetworkMessageType.syncQueued:
+        // The master runs another device's sync round: this client waits in
+        // the FIFO queue. Surface the position and the active device's name
+        // ("Oczekiwanie na zakończenie synchronizacji urządzenia: …").
+        final position = message.payload['queuePosition'] is int
+            ? message.payload['queuePosition'] as int
+            : int.tryParse('${message.payload['queuePosition']}') ?? 1;
+        final activeName =
+            (message.payload['activeDeviceName'] as String?)?.trim();
+        _syncQueueMessage =
+            'Oczekiwanie na zakończenie synchronizacji urządzenia: '
+            '${(activeName == null || activeName.isEmpty) ? 'Master' : activeName}'
+            ' (pozycja w kolejce: $position)…';
+        _emit();
       case NetworkMessageType.profileMatch:
         unawaitedGuarded(_handleProfileMatch(message));
       case NetworkMessageType.profileMatchClear:
@@ -1534,17 +1608,29 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   /// Merges an unsolicited `sync_payload` broadcast — the result of another
   /// device's sync spread by the master — into the local database without
   /// touching the sync state machine driven by [syncDatabaseNow].
+  ///
+  /// Echo-loop protection: the broadcast carries the state the band already
+  /// agreed on, so text/chord disagreements are resolved in favour of the
+  /// agreed version without reopening the conflict dialog, while the local
+  /// device's own profile notes stay protected (Warstwa C: they are never
+  /// auto-overwritten by a broadcast).
   Future<void> _mergeBroadcastSnapshot(NetworkMessage message) async {
     final data = message.payload['data'];
     if (data is! Map) return;
     try {
       final snapshot = SyncSnapshot.fromJson(Map<String, dynamic>.from(data));
       final service = DatabaseSyncService(ref.read(appDatabaseProvider));
-      final merged = await service.mergeRemoteSnapshot(snapshot);
-      if (merged.conflicts.isNotEmpty) {
-        ref
-            .read(syncConflictsProvider.notifier)
-            .replaceConflicts(merged.conflicts);
+      final activeProfile = ref.read(activeMusicianProfileProvider).value;
+      final merged = await service.mergeRemoteSnapshot(
+        snapshot,
+        protectedProfileId: activeProfile?.profileId,
+      );
+      // Accept the agreed text/chords of every conflicted song: the master
+      // broadcast carries the version the band settled on, so the local
+      // divergence loses silently instead of raising a new dialog (the user's
+      // own edits reach the master through this device's next sync round).
+      for (final conflict in merged.conflicts) {
+        await service.applyRemoteSong(conflict.remote);
       }
       // Song/note family providers refresh reactively through Drift's
       // table-update stream; the profile revision is bumped explicitly.
@@ -1690,6 +1776,18 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     ref.read(teamNotesProvider.notifier).clearAll();
     _releaseProfileMatchVerdict();
     _profileMatchVerdict = null;
+    // A sync round trip waiting for the master's reply can never complete on
+    // a dead socket: fail it and drop the queue status. The master releases
+    // its sync lock through this client's `onDone` handler on its side.
+    if (_pendingSyncResponse != null && !_pendingSyncResponse!.isCompleted) {
+      _pendingSyncResponse!.completeError(
+        StateError('Utracono połączenie z serwerem'),
+      );
+    }
+    _pendingSyncResponse = null;
+    _pendingSyncRequest = false;
+    _pendingSyncRequestId = null;
+    _syncQueueMessage = null;
 
     if (!_hasActiveSession || _host == null || _port == null) {
       _state = ClientConnectionState.disconnected;
@@ -1898,6 +1996,12 @@ final noteUpdatePublisherProvider = NotifierProvider<NoteUpdatePublisher, void>(
 
 /// Unresolved songs edited on both devices during a database sync, listed
 /// and resolved on the `SyncConflictDiffScreen`.
+///
+/// Decisions are made per layer (A: tekst + metadane, B: zestawy akordów,
+/// C: notatki własnego profilu) and confirmed as a batch: [confirmAll]
+/// writes every decision to the local database and sends the whole batch to
+/// the master with a single `sync_ack`, which releases the master's sync
+/// lock and starts the next queued client.
 class SyncConflictsNotifier extends Notifier<List<SyncConflict>> {
   @override
   List<SyncConflict> build() => const [];
@@ -1907,21 +2011,138 @@ class SyncConflictsNotifier extends Notifier<List<SyncConflict>> {
     state = List.unmodifiable(conflicts);
   }
 
-  /// Drops one conflict and returns `true` when the chosen version was
-  /// written to the local database.
-  ///
-  /// [side] `local`: only forgets the conflict (the local version already
-  /// is the database state); [side] `remote`: overwrites the local song with
-  /// the remote bundle inside a Drift transaction.
-  Future<bool> resolve(SyncConflict conflict, SyncConflictSide side) async {
-    if (side == SyncConflictSide.remote) {
-      final database = ref.read(appDatabaseProvider);
-      await DatabaseSyncService(database).applyRemoteSong(conflict.remote);
-    }
-    state = List.unmodifiable(
-      state.where((item) => item.songId != conflict.songId),
+  /// `true` when every remaining conflict has a decision on all of its
+  /// disputed layers.
+  bool get allResolved => state.every((conflict) => conflict.isResolved);
+
+  /// Sets the Warstwa A (tekst + metadane) decision of the song identified
+  /// by [songId] (the master's song id carried by the conflict).
+  void setTextDecision(String songId, SyncTextDecision decision) {
+    _update(songId, (conflict) => conflict.textDecision = decision);
+  }
+
+  /// Sets the Warstwa B decision of one chord set of the song [songId]:
+  /// [setKey]/[setCapo] identify the disputed remote set, [decision] the
+  /// user's choice and [targetKey]/[targetCapo] the local set to replace
+  /// (only for [SyncChordSetDecision.replace]).
+  void setChordSetDecision(
+    String songId,
+    String setKey,
+    int setCapo,
+    SyncChordSetDecision decision, {
+    String? targetKey,
+    int? targetCapo,
+  }) {
+    _update(songId, (conflict) {
+      for (final item in conflict.chordSetConflicts) {
+        if (item.remoteSet.key == setKey && item.remoteSet.capo == setCapo) {
+          item.decision = decision;
+          item.target = null;
+          if (decision == SyncChordSetDecision.replace &&
+              targetKey != null &&
+              targetCapo != null) {
+            final index = item.localOptions.indexWhere(
+              (option) => option.key == targetKey && option.capo == targetCapo,
+            );
+            item.target = index >= 0 ? index : null;
+          }
+          return;
+        }
+      }
+    });
+  }
+
+  /// Sets the Warstwa C (własna notatka) decision of the song [songId].
+  void setNoteDecision(String songId, SyncNoteDecision decision) {
+    _update(songId, (conflict) => conflict.noteConflict?.decision = decision);
+  }
+
+  void _update(String songId, void Function(SyncConflict conflict) change) {
+    var changed = false;
+    final next = state.map((conflict) {
+      if (conflict.songId != songId) return conflict;
+      change(conflict);
+      changed = true;
+      return conflict;
+    }).toList();
+    if (!changed) return;
+    state = List.unmodifiable(next);
+  }
+
+  /// Saves every decision of the current batch to the local database in one
+  /// transaction per song and immediately sends the whole batch to the
+  /// master with `sync_ack` (the master applies it with the side inversion,
+  /// broadcasts the agreed state and releases its sync lock for the next
+  /// queued client). Returns `false` when some conflict still misses a
+  /// decision — nothing is written or sent then.
+  Future<bool> confirmAll() async {
+    final conflicts = state;
+    if (conflicts.isEmpty || !allResolved) return false;
+
+    final activeProfile = ref.read(activeMusicianProfileProvider).value;
+    final database = ref.read(appDatabaseProvider);
+    final service = DatabaseSyncService(database);
+    // One local transaction for the whole batch: either every song's
+    // decisions are stored, or none of them are.
+    await database.transaction(
+      () => Future.wait(
+        conflicts.map(
+          (conflict) => service.applyConflictDecisions(
+            conflict,
+            protectedProfileId: activeProfile?.profileId,
+          ),
+        ),
+      ),
     );
-    return side == SyncConflictSide.remote;
+
+    final resolutions = conflicts.map(_toWireResolution).toList();
+    await ref
+        .read(clientConnectionProvider.notifier)
+        .sendSyncAckWithResolutions(resolutions);
+
+    state = const [];
+    ref.read(musicianProfilesRevisionProvider.notifier).bump();
+    return true;
+  }
+
+  /// Serializes one conflict's decisions into the wire format the master
+  /// expects with `sync_ack` (client perspective: 'local' = this device,
+  /// 'remote' = the master).
+  Map<String, dynamic> _toWireResolution(SyncConflict conflict) {
+    return {
+      'songId': conflict.songId,
+      'text': switch (conflict.textDecision) {
+        SyncTextDecision.local => 'local',
+        SyncTextDecision.remote => 'remote',
+        SyncTextDecision.createNew => 'create_new',
+        null => 'local',
+      },
+      'chordSets': conflict.chordSetConflicts
+          .map(
+            (item) => {
+              'key': item.remoteSet.key,
+              'capo': item.remoteSet.capo,
+              'decision': switch (item.decision) {
+                SyncChordSetDecision.addNew => 'add_new',
+                SyncChordSetDecision.replace => 'replace',
+                SyncChordSetDecision.skip || null => 'skip',
+              },
+              'targetKey': ?item.target == null
+                  ? null
+                  : item.localOptions[item.target!].key,
+              'targetCapo': ?item.target == null
+                  ? null
+                  : item.localOptions[item.target!].capo,
+            },
+          )
+          .toList(),
+      'note': switch (conflict.noteConflict?.decision) {
+        SyncNoteDecision.keepLocal => 'keep_local',
+        SyncNoteDecision.useRemote => 'use_remote',
+        SyncNoteDecision.mergeBoth => 'merge_both',
+        null => null,
+      },
+    };
   }
 }
 

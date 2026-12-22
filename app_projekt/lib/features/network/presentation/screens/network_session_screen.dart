@@ -674,11 +674,14 @@ class _ClientLiveAndSyncPanel extends ConsumerWidget {
                   label: const Text('Synchronizuj bazę teraz'),
                 ),
                 if (status.syncState == SyncState.inProgress)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 8.0),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8.0),
                     child: Text(
-                      'Trwa synchronizacja bazy z serwerem…',
-                      style: TextStyle(color: Color(0xFFC4C4C4)),
+                      // While the master serializes syncs, the client waits
+                      // in the FIFO queue and sees whose turn is running.
+                      status.syncQueueMessage ??
+                          'Trwa synchronizacja bazy z serwerem…',
+                      style: const TextStyle(color: Color(0xFFC4C4C4)),
                     ),
                   ),
                 if (status.syncState == SyncState.success &&
