@@ -229,9 +229,13 @@ class _SectionHeader extends StatelessWidget {
       children: [
         Icon(icon, size: 18.0, color: const Color(0xFF90CAF9)),
         const SizedBox(width: 6.0),
-        Text(
-          label,
-          style: Theme.of(context).textTheme.titleSmall,
+        // Expanded so long labels wrap on narrow screens instead of
+        // overflowing the row.
+        Expanded(
+          child: Text(
+            label,
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
         ),
       ],
     );
@@ -564,11 +568,15 @@ class _VersionRow extends StatelessWidget {
         children: [
           Row(
             children: [
-              Text(
-                label,
-                style: const TextStyle(
-                  color: Color(0xFFEDEDED),
-                  fontWeight: FontWeight.w600,
+              // Expanded so the label wraps on narrow screens instead of
+              // overflowing the row.
+              Expanded(
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    color: Color(0xFFEDEDED),
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
               if (isSuggested) ...[
@@ -591,40 +599,115 @@ class _VersionRow extends StatelessWidget {
 }
 
 /// LCS line diff of the two lyrics versions; changed rows highlighted.
-class _LyricsDiffPreview extends StatelessWidget {
+///
+/// The preview is trimmed by default to the changed rows plus at most ±2
+/// unchanged context rows around each change block ([truncateLyricsDiff]);
+/// distant blocks are joined with a `…` separator. When something was
+/// actually cut, a discreet `Pokaż cały tekst` / `Pokaż tylko różnice`
+/// toggle expands the full lyrics of both versions.
+///
+/// Responsive layout: from 600 px up the two versions sit side by side in
+/// two columns; narrower screens stack them vertically (Wersja A above
+/// Wersja B).
+class _LyricsDiffPreview extends StatefulWidget {
   const _LyricsDiffPreview({required this.local, required this.remote});
 
   final String local;
   final String remote;
 
   @override
+  State<_LyricsDiffPreview> createState() => _LyricsDiffPreviewState();
+}
+
+class _LyricsDiffPreviewState extends State<_LyricsDiffPreview> {
+  bool _showFullText = false;
+
+  @override
   Widget build(BuildContext context) {
-    final diff = computeLyricsDiff(splitLyricsLines(local), splitLyricsLines(remote));
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final sideBySide = constraints.maxWidth >= 560;
-        return sideBySide
-            ? Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: _DiffColumn(diff: diff, side: 0)),
-                  const SizedBox(width: 12.0),
-                  Expanded(child: _DiffColumn(diff: diff, side: 1)),
-                ],
-              )
-            : _DiffColumn(diff: diff, side: null);
-      },
+    final diff = computeLyricsDiff(
+      splitLyricsLines(widget.local),
+      splitLyricsLines(widget.remote),
+    );
+    final trimmed = truncateLyricsDiff(diff);
+    final wasTrimmed = trimmed.length < diff.length;
+    final rows = _showFullText
+        ? [
+            for (final line in diff) LyricsDiffRow.line(line),
+          ]
+        : trimmed;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (wasTrimmed) ...[
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton(
+              onPressed: () =>
+                  setState(() => _showFullText = !_showFullText),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Text(
+                _showFullText ? 'Pokaż tylko różnice' : 'Pokaż cały tekst',
+                style: const TextStyle(
+                  color: Color(0xFF90CAF9),
+                  fontSize: 12.0,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 4.0),
+        ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final sideBySide = constraints.maxWidth >= 600;
+            final columns = [
+              _DiffColumn(
+                rows: rows,
+                side: 0,
+                label: 'Wersja A (lokalna)',
+              ),
+              _DiffColumn(
+                rows: rows,
+                side: 1,
+                label: 'Wersja B (zdalna / Master)',
+              ),
+            ];
+            return sideBySide
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: columns[0]),
+                      const SizedBox(width: 12.0),
+                      Expanded(child: columns[1]),
+                    ],
+                  )
+                : Column(
+                    children: [
+                      columns[0],
+                      const SizedBox(height: 8.0),
+                      columns[1],
+                    ],
+                  );
+          },
+        ),
+      ],
     );
   }
 }
 
-/// Diff view of the lyrics. [side] `0`/`1` renders one of the two versions
-/// (side by side layout), `null` renders both stacked (narrow screens).
+/// Diff view of one lyrics version: [side] picks the rendered text (`0` —
+/// local, `1` — remote), [label] is the header above the rows.
 class _DiffColumn extends StatelessWidget {
-  const _DiffColumn({required this.diff, required this.side});
+  const _DiffColumn({required this.rows, required this.side, this.label});
 
-  final List<LyricsDiffLine> diff;
-  final int? side;
+  final List<LyricsDiffRow> rows;
+  final int side;
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -637,25 +720,34 @@ class _DiffColumn extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (side == null) ...[
-            const Text(
-              'Lokalna ◄ ► Zdalna (zmienione linie wyróżnione)',
-              style: TextStyle(color: Color(0xFFC4C4C4), fontSize: 12.0),
+          if (label != null) ...[
+            Text(
+              label!,
+              style: const TextStyle(
+                color: Color(0xFFEDEDED),
+                fontWeight: FontWeight.w600,
+              ),
             ),
             const SizedBox(height: 6.0),
           ],
-          for (final line in diff) _buildLine(context, line),
+          for (final row in rows) _buildRow(context, row),
         ],
       ),
     );
   }
 
-  Widget _buildLine(BuildContext context, LyricsDiffLine line) {
-    final text = switch (side) {
-      0 => line.local,
-      1 => line.remote,
-      _ => '${line.local}  |  ${line.remote}',
-    };
+  Widget _buildRow(BuildContext context, LyricsDiffRow row) {
+    if (row.isSeparator) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 2.0),
+        child: Text(
+          '…',
+          style: TextStyle(color: Color(0xFFC4C4C4), fontSize: 13.0),
+        ),
+      );
+    }
+    final line = row.line!;
+    final text = side == 0 ? line.local : line.remote;
     final changed = !line.same && text.trim().isNotEmpty;
     return Container(
       width: double.infinity,

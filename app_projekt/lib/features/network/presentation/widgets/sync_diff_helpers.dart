@@ -63,6 +63,73 @@ List<LyricsDiffLine> computeLyricsDiff(List<String> local, List<String> remote) 
   return lines;
 }
 
+/// One rendered row of the compact lyrics diff preview: either a regular
+/// diff [line] or an ellipsis (`…`) separator marking content omitted
+/// between two distant change blocks.
+class LyricsDiffRow {
+  const LyricsDiffRow.line(this.line) : separator = null;
+
+  const LyricsDiffRow.separator()
+    : line = null,
+      separator = '…';
+
+  final LyricsDiffLine? line;
+  final String? separator;
+
+  bool get isSeparator => separator != null;
+}
+
+/// Number of unchanged lines kept around every change block when the diff
+/// preview is trimmed to the differences (±2 lines before/after).
+const int lyricsDiffContextLines = 2;
+
+/// Trims [diff] to the changed rows plus at most [contextLines] unchanged
+/// rows before the first change and after the last change of each block.
+///
+/// Blocks whose context windows touch or overlap merge into one window (no
+/// separator); when unchanged rows are actually omitted between two windows,
+/// a `…` [LyricsDiffRow.separator] marks the gap. A change on the first row
+/// starts at the first row, a change on the last row ends at the last row.
+/// Returns the full list when nothing was cut (also when there are no
+/// changes at all), so the caller can compare lengths to decide whether the
+/// "Pokaż cały tekst" toggle is needed.
+List<LyricsDiffRow> truncateLyricsDiff(
+  List<LyricsDiffLine> diff, {
+  int contextLines = lyricsDiffContextLines,
+}) {
+  if (diff.isEmpty) return const [];
+
+  final changedIndices = <int>[
+    for (var i = 0; i < diff.length; i++)
+      if (!diff[i].same) i,
+  ];
+  if (changedIndices.isEmpty) {
+    return [for (final line in diff) LyricsDiffRow.line(line)];
+  }
+
+  // Every changed row keeps its ±contextLines neighbourhood; overlapping
+  // windows of consecutive change blocks merge automatically.
+  final kept = <int>{...changedIndices};
+  for (final index in changedIndices) {
+    for (var offset = 1; offset <= contextLines; offset++) {
+      if (index - offset >= 0) kept.add(index - offset);
+      if (index + offset < diff.length) kept.add(index + offset);
+    }
+  }
+
+  final rows = <LyricsDiffRow>[];
+  var previousKept = -1;
+  for (var i = 0; i < diff.length; i++) {
+    if (!kept.contains(i)) continue;
+    if (previousKept != -1 && i > previousKept + 1) {
+      rows.add(const LyricsDiffRow.separator());
+    }
+    rows.add(LyricsDiffRow.line(diff[i]));
+    previousKept = i;
+  }
+  return rows;
+}
+
 /// Short human-readable summary of a bundle's chord sets, e.g.
 /// `2 zestawy (G, capo 0 • D, capo 2)`.
 String describeChordSets(SyncSongBundle bundle) {

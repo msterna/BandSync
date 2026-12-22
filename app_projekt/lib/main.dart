@@ -212,8 +212,7 @@ class _MyAppState extends ConsumerState<MyApp> {
     }
 
     // Slide updates only apply while this exact song is open on the client.
-    final currentLocation =
-        _router.routerDelegate.currentConfiguration.fullPath;
+    final currentLocation = _currentTopLocation;
     if (currentLocation != '/song-viewer/$songId') return;
 
     final slideIndex = status.liveSlideIndex;
@@ -235,15 +234,33 @@ class _MyAppState extends ConsumerState<MyApp> {
   /// Opens the live song on the client without losing the songbook: pushes
   /// `/home` -> `/song-viewer/<id>` so the back stack stays intact, or swaps
   /// the currently open song viewer in place when another one is displayed.
+  ///
+  /// Swapping in place is what keeps repeated `live_song_changed` events from
+  /// the master (5 songs in a row, the client taps nothing) stacking one
+  /// route per song: the stack stays `[/home, /song-viewer/<id>]`, so a
+  /// single back always returns to the songbook.
   void _openSongLive(String songId) {
     final target = '/song-viewer/$songId';
-    final currentLocation =
-        _router.routerDelegate.currentConfiguration.fullPath;
-    if (currentLocation.startsWith('/song-viewer/')) {
+    if (_currentTopLocation.startsWith('/song-viewer/')) {
       _router.pushReplacement(target);
     } else {
       _router.push(target);
     }
+  }
+
+  /// Real location of the topmost route on the stack (e.g.
+  /// `/song-viewer/<id>`).
+  ///
+  /// [GoRouter.routerDelegate]'s `currentConfiguration.fullPath` is not
+  /// usable here: it is built from the route *patterns* and skips the
+  /// `ImperativeRouteMatch` wrappers that `push` / `pushReplacement` create,
+  /// so while a pushed song viewer is on screen it still reported `/home` —
+  /// every live song change then stacked another route instead of replacing
+  /// the open one. `lastOrNull.matchedLocation` is the real path of the
+  /// current top page, whatever navigation created it.
+  String get _currentTopLocation {
+    final configuration = _router.routerDelegate.currentConfiguration;
+    return configuration.lastOrNull?.matchedLocation ?? '';
   }
 
   /// Master side of live control: when the number of authorized clients
