@@ -14,6 +14,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.1.21",
+          "buildVersion": "21",
+          "date": "2026-12-22T12:27:18+00:00",
+          "localizedDescription": "- Poprawione sortowanie alfabetyczne utworów w Śpiewniku zgodnie z polskim alfabetem (Ą, Ć, Ę, Ł, Ń, Ó, Ś, Ź, Ż na swoich właściwych miejscach)\n- Nowa synchronizacja Wi-Fi (Master ↔ Klienci): kolejka FIFO z blokadą na Masterze, dopasowanie utworów po tytułach głównych i alternatywnych oraz 3-warstwowe rozwiązywanie konfliktów (Tekst, Zestawy akordów, Własne notatki)\n- Usuwanie pojedynczych utworów oraz grupowe zaznaczanie i kasowanie (multi-select) w Śpiewniku z poszanowaniem blokady edycji scenicznej\n- Rzeczywista historia „Ostatnio otwieranych” utworów w Śpiewniku",
+          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.21/BandSync.ipa",
+          "size": 10201041
+        },
+        {
           "version": "0.1.20",
           "buildVersion": "20",
           "date": "2026-12-21T07:50:01+00:00",
