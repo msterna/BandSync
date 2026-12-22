@@ -1,11 +1,12 @@
 // Widget tests for the songbook delete / multi-select feature:
-//  * long press with the stage edit lock on shows the "Dotknij, aby
-//    zamknąć" dialog and a tap closes it,
+//  * long press with the stage edit lock on shows the centered lock card
+//    ("Dotknij, aby zamknąć") and a tap — on the card or on the barrier —
+//    closes it,
 //  * long press with the lock off opens the "Usuń" / "Zaznacz" menu,
 //  * "Usuń" asks for confirmation and deletes the song,
 //  * "Zaznacz" enters the multi-select mode with the song pre-selected,
 //    expands the app bar and keeps it expanded,
-//  * "Zaznacz/odznacz wszystko" acts on the visible (filtered) songs,
+//  * the select-all checkbox acts on the visible (filtered) songs,
 //  * "Skasuj" bulk-deletes after confirmation and leaves the mode,
 //  * "Anuluj" and the system back gesture leave the mode without deleting.
 // drift re-exports `isNull`/`isNotNull`, which would clash with matcher's.
@@ -94,7 +95,7 @@ void main() {
 
   group('stage edit lock on long press', () {
     testWidgets(
-        'shows the lock dialog with "Dotknij, aby zamknąć" and closes on tap',
+        'shows the centered lock card and closes on a card or barrier tap',
         (tester) async {
       // Flip the lock through the live store so the active-profile key set
       // up in setUp() survives (setMockInitialValues would wipe it).
@@ -113,9 +114,32 @@ void main() {
       expect(find.text('Dotknij, aby zamknąć'), findsOneWidget);
       // The menu must NOT open while the lock is on.
       expect(find.text('Zaznacz'), findsNothing);
+      // The lock card is centered over the dimmed songbook, not a
+      // full-screen takeover: its center sits at the screen center.
+      final cardCenter = tester.getCenter(
+        find
+            .ancestor(
+              of: find.text('Edycja zablokowana'),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      final view = tester.view;
+      final screenCenter = Offset(
+        view.physicalSize.width / view.devicePixelRatio / 2.0,
+        view.physicalSize.height / view.devicePixelRatio / 2.0,
+      );
+      expect((cardCenter - screenCenter).distance, lessThan(60.0));
 
-      // Tapping anywhere on the dialog closes it.
+      // Tapping anywhere on the card closes it.
       await tester.tap(find.text('Dotknij, aby zamknąć'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edycja zablokowana'), findsNothing);
+
+      // Tapping outside the card (the dimmed barrier) closes it too.
+      await longPressSong(tester, 'Alpha');
+      expect(find.text('Edycja zablokowana'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
       expect(find.text('Edycja zablokowana'), findsNothing);
 
@@ -177,7 +201,16 @@ void main() {
 
       // Selection app bar is active with the counter.
       expect(find.text('Zaznaczono: 1'), findsOneWidget);
-      expect(find.text('Zaznacz/odznacz wszystko'), findsOneWidget);
+      // The select-all control is a bare checkbox in the app bar; its label
+      // lives in a tooltip, not as visible text.
+      expect(find.text('Zaznacz/odznacz wszystko'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(Checkbox),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Skasuj'), findsOneWidget);
       expect(find.text('Anuluj'), findsOneWidget);
 
@@ -225,7 +258,7 @@ void main() {
       expect(find.text('Zaznaczono: 1'), findsOneWidget);
     });
 
-    testWidgets('"Zaznacz/odznacz wszystko" selects and clears all visible',
+    testWidgets('the select-all checkbox selects and clears all visible',
         (tester) async {
       await addSong('Alpha');
       await addSong('Beta');
@@ -290,7 +323,7 @@ void main() {
       expect(await repository.getAllSongs(), isEmpty);
     });
 
-    testWidgets('"Zaznacz/odznacz wszystko" respects the search filter',
+    testWidgets('the select-all checkbox respects the search filter',
         (tester) async {
       await addSong('Alpha');
       await addSong('Beta');
@@ -366,7 +399,13 @@ void main() {
       // The app bar came back on its own, with the selection controls and
       // no hide (eye-off) action — it cannot be collapsed while selecting.
       expect(find.text('Zaznaczono: 1'), findsOneWidget);
-      expect(find.text('Zaznacz/odznacz wszystko'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(Checkbox),
+        ),
+        findsOneWidget,
+      );
       expect(find.byIcon(Icons.visibility_off), findsNothing);
       expect(find.byIcon(Icons.visibility), findsNothing);
     });

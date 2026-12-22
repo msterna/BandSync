@@ -6,8 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// [active] turns the selection UI on (checkboxes on the song tiles and the
 /// selection app bar in `HomeScreen`). [visibleSongIds] mirrors the song ids
 /// currently rendered in the songbook list (search-filtered), so the
-/// "Zaznacz/odznacz wszystko" action in the app bar only ever touches the
-/// songs the user can actually see.
+/// select-all checkbox in the app bar only ever touches the songs the
+/// user can actually see.
 @immutable
 class SongbookSelectionState {
   final bool active;

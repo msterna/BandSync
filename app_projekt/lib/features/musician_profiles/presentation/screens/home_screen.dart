@@ -196,10 +196,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  /// App bar shown while the songbook multi-select mode is active: a
-  /// "Zaznacz/odznacz wszystko" checkbox on the left (acting on the visible,
-  /// search-filtered songs), the selected counter in the title and the
-  /// "Skasuj" / "Anuluj" actions on the right. There is no hide (eye)
+  /// App bar shown while the songbook multi-select mode is active: a bare
+  /// tri-state checkbox on the left (acting on the visible, search-filtered
+  /// songs — its tooltip carries the "Zaznacz/odznacz wszystko" label so no
+  /// visible text eats the bar width), the selected counter in the title and
+  /// the "Skasuj" / "Anuluj" actions on the right. There is no hide (eye)
   /// action, so the bar stays expanded until the mode ends.
   Widget _buildSelectionAppBar() {
     final selection = ref.watch(songbookSelectionProvider);
@@ -211,34 +212,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return AppBar(
       centerTitle: true,
       title: Text('Zaznaczono: $selectedCount'),
-      leading: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+      leading: Tooltip(
+        message: 'Zaznacz/odznacz wszystko',
+        child: Checkbox(
           // Tri-state: checked when every visible song is selected,
           // indeterminate while only some are.
-          Checkbox(
-            value: selection.allVisibleSelected
-                ? true
-                : (someVisibleSelected ? null : false),
-            tristate: true,
-            onChanged: visibleIds.isEmpty
-                ? null
-                : (_) => ref
-                      .read(songbookSelectionProvider.notifier)
-                      .toggleAllVisible(),
-          ),
-          // Flexible + ellipsis: the wide test font (1.0 em/glyph) would
-          // otherwise overflow the fixed leading box; on-device fonts fit.
-          const Flexible(
-            child: Text(
-              'Zaznacz/odznacz wszystko',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
+          value: selection.allVisibleSelected
+              ? true
+              : (someVisibleSelected ? null : false),
+          tristate: true,
+          onChanged: visibleIds.isEmpty
+              ? null
+              : (_) => ref
+                    .read(songbookSelectionProvider.notifier)
+                    .toggleAllVisible(),
+        ),
       ),
-      leadingWidth: 320.0,
+      leadingWidth: 72.0,
       actions: [
         // Greyed out while nothing is selected.
         TextButton.icon(

@@ -135,7 +135,7 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
 
     final results = resultsAsync.value;
     // Mirror the currently visible (search-filtered) song ids into the
-    // selection state so the app bar's "Zaznacz/odznacz wszystko" acts on
+    // selection state so the app bar's select-all checkbox acts on
     // exactly the songs the user can see. The sync runs in a post-frame
     // callback: HomeScreen's app bar watches the same provider, and
     // modifying it during build would mark that widget dirty mid-frame.
@@ -393,49 +393,61 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
   }
 
   /// Informational dialog shown when the stage edit lock blocks the
-  /// long-press menu. The whole dialog content is tappable (and the barrier
-  /// is dismissible), and a discreet "Dotknij, aby zamknąć" hint sits at
-  /// the bottom; tapping anywhere closes the dialog.
+  /// long-press menu. A compact card floats CENTERED over the dimmed
+  /// songbook (no full-screen takeover): the card itself, the hint text and
+  /// the barrier all close it, so tapping anywhere dismisses it at once.
   void _showStageEditLockedDialog() {
     showDialog<void>(
       context: context,
+      barrierColor: Colors.black54,
       barrierDismissible: true,
-      builder: (dialogContext) => GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => Navigator.of(dialogContext).pop(),
-        child: Material(
-          color: Theme.of(context).colorScheme.surface,
-          borderRadius: BorderRadius.circular(12.0),
-          child: SizedBox(
-            width: 320.0,
-            child: Padding(
-              padding: const EdgeInsets.all(20.0),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: const [
-                  Text(
-                    'Edycja zablokowana',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 18.0,
-                      fontWeight: FontWeight.bold,
+      builder: (dialogContext) => Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24.0),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360.0),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(dialogContext).pop(),
+              child: Container(
+                padding: const EdgeInsets.all(24.0),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.75),
+                  borderRadius: BorderRadius.circular(24.0),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.24),
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: const [
+                    Text(
+                      'Edycja zablokowana',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 20.0,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
                     ),
-                  ),
-                  SizedBox(height: 12.0),
-                  Text(
-                    'Blokada edycji scenicznej jest włączona w Ustawieniach. '
-                    'Wyłącz ją, aby zarządzać utworami w Śpiewniku.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 14.0),
-                  ),
-                  SizedBox(height: 16.0),
-                  Text(
-                    'Dotknij, aby zamknąć',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12.0, color: Colors.grey),
-                  ),
-                ],
+                    SizedBox(height: 12.0),
+                    Text(
+                      'Blokada edycji scenicznej jest włączona w Ustawieniach. '
+                      'Wyłącz ją, aby zarządzać utworami w Śpiewniku.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 16.0, color: Colors.white),
+                    ),
+                    SizedBox(height: 16.0),
+                    Text(
+                      'Dotknij, aby zamknąć',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 14.0,
+                        color: Colors.white70,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
