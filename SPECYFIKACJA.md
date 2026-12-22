@@ -2,7 +2,7 @@
 
 > Dokument odzwierciedla **aktualny stan wdrożenia** aplikacji (stan na 22.12.2026).
 
-**Stan weryfikacji (audyt kodu):** `flutter analyze` — **0 uwag**; `flutter test` — **215/215 testów przechodzi**.
+**Stan weryfikacji (audyt kodu):** `flutter analyze` — **0 uwag**; `flutter test` — **232/232 testów przechodzi**.
 
 ## 1. Platformy i fundamenty technologiczne
 - **Platformy:** iOS, Android, macOS, Windows oraz **Web** (z jednej bazy kodu Flutter 3.x, Material 3, null-safe Dart).
@@ -41,7 +41,7 @@ app_projekt/
 │   ├── features/
 │   │   ├── songs/                # Śpiewnik: data (repozytorium, providery, modele SearchResults),
 │   │   │                         # presentation (songbook_screen, letter_grid, alphabet_bar,
-│   │   │                         # search_bar, song_tile)
+│   │   │                         # search_bar, song_tile, song_selection_provider — multi-select)
 │   │   ├── song_viewer/          # Widok piosenki: vocalist_stage_view, vocalist_slides_view,
 │   │   │                         # vocalist_notes_screen, instrumentalist_view, guitarist_view,
 │   │   │                         # drummer_view, violinist_view, sound_engineer_view,
@@ -91,7 +91,7 @@ Migracje (`onUpgrade`): do v2 — `addColumn(songs, songs.bpm)`, `addColumn(song
 - **5 trybów rozmiaru czcionki:** `AUTO` (oblicza maksymalny rozmiar w 2D — szerokość i wysokość — na bieżąco, bez przewijania; dla bardzo długich utworów obowiązuje minimum: **14.0 px tekst ciągły** — tekst pozostaje przewijalny, **6.0 px akordy monospace** — dolny próg akordów jest tak niski, że nawet bardzo długi (80–90 znaków) wiersz akordów zmieści się w pełnej bezpiecznej szerokości ekranu i karta akordów w trybie `AUTO` **nigdy nie przewija się poziomo** (przewijanie pozostaje wyłącznie siatką bezpieczeństwa dla trybów ręcznych i tekstu ciągłego poniżej 14 px. W trybie `AUTO` dopasowany wiersz **nigdy nie wychodzi poza poziome marginesy karty** — z marginesami mieści się w 100% na ekranie w pionie i poziomie, szczegóły w sekcji 6 „Bezpieczne marginesy"), `MAŁA`, `ŚREDNIA`, `DUŻA`, `BARDZO DUŻA`. Wyjątkiem są slajdy Wokalu (sekcja A): AUTO dopasowuje tekst do **pełnej wysokości slajdu** — bez rezerwy na dolny pas, z górnym limitem **300 px**, interlinią **1.1** i marginesami **5 px / 5 px**. Wybór zapisywany i współdzielony między wszystkimi widokami.
 - **Blokada wygaszania ekranu:** `wakelock_plus` aktywny w widoku piosenki.
 - **Motywy kolorystyczne:** konfigurowalne palety (`AppColorScheme`). Domyślnie: złamana biel `#EDEDED` na głębokiej czerni `#0D0D0D`, akordy `#FFB74D`.
-- **Globalna blokada edycji scenicznej:** przełącznik w Ustawieniach (`stageEditLockProvider`) blokuje otwieranie Edytora z widoku piosenki (LongPress) — komunikat „Edycja zablokowana w Ustawieniach”.
+- **Globalna blokada edycji scenicznej:** przełącznik w Ustawieniach (`stageEditLockProvider`) blokuje otwieranie Edytora z widoku piosenki (LongPress) — komunikat „Edycja zablokowana w Ustawieniach” — oraz menu zarządzania utworami w Śpiewniku (LongPress na kafelku — dialog „Edycja zablokowana”, sekcja 7).
 
 ## 6. Widok piosenki — układ zależny od roli aktywnego profilu
 
@@ -186,6 +186,9 @@ Migracje (`onUpgrade`): do v2 — `addColumn(songs, songs.bpm)`, `addColumn(song
 - **Szachownica liter** (`LetterGrid` — `GridView` dużych kafelków z aktywnymi literami) nad listą wyników.
 - **Boczny pasek szybkiego przewijania** (`AlphabetBar`, prawa krawędź, pełna wysokość): skok do sekcji literowej; symbol **`#` zawsze przeskakuje do sekcji tagów** na dole listy. Dołek paska (32 px + `MediaQuery.viewPaddingOf(context).bottom`) zostaje zawsze powyżej dolnego paska nawigacji Androida — lista przewija się pełnym ekranem, ale stały pasek liter nie zasłania go.
 - Sekcje: **Ostatnio otwierane** (10 ostatnich), grupy utworów według pierwszej litery, **sekcja tagów** na samym dole (dotknięcie tagu filtruje listę).
+- **Ostatnio otwierane — prawdziwa lista:** sekcja oparta o uporządkowaną listę id utworów w `SharedPreferences` (klucz `recently_opened_song_ids`): `markSongAsOpened` przenosi id na początek listy (deduplikacja, limit 20 zapisanych id), a `getRecentlyOpenedSongs` odtwarza kolejność i pomija id bez wiersza w bazie (przeterminowany wpis może zostać po przerwaniu procesu między zapisami bazy a listy); usunięcie utworu wycina jego id z listy.
+- **Zarządzanie utworami (`LongPress` na kafelku):** przy wyłączonej blokadzie edycji scenicznej arkusz actionów **`Usuń`** / **`Zaznacz`**. `Usuń` pyta o potwierdzenie („Czy na pewno chcesz usunąć utwór …?") i usuwa utwór razem z zależnymi wierszami — jedna transakcja kaskady (`deleteSongsByIds`: tytuły alternatywne → zestawy akordów → tagi → notatki muzyków → utwór) — po której wszystkie widoki śpiewnika odświeżają się przez `invalidateSongbookProviders`. Przy aktywnej **globalnej blokadzie edycji scenicznej** (`stageEditLockProvider`) `LongPress` zamiast menu pokazuje dialog **„Edycja zablokowana"** (treść wyjaśnia, że blokada jest włączona w Ustawieniach, z podpowiedzią „Dotknij, aby zamknąć"); dotknięcie dowolnego miejsca treści okna lub tła zamyka je.
+- **Tryb wielokrotnego zaznaczania (multi-select):** `Zaznacz` w menu utworu włącza tryb z tym utworem już zaznaczonym (`songbookSelectionProvider` — `NotifierProvider`); kafelki dostają checkboxy (zaznaczone wyróżniają się kolorem `secondaryContainer`), a dotknięcie kafelka przełącza zaznaczenie zamiast otwierać utwór. Zwykły `AppBar` zastępuje **pasek zaznaczenia**: trójstanowy checkbox **„Zaznacz/odznacz wszystko"** działa wyłącznie na utworach aktualnie widocznych (po filtrze wyszukiwania), tytuł pokazuje licznik **„Zaznaczono: N"**, a po prawej **„Skasuj"** (szary bez zaznaczeń; po potwierdzeniu usuwa wszystkie zaznaczone utwory i kończy tryb) oraz **„Anuluj"**. Pasek nie ma ikony „chowania" — wejście w tryb wymusza jego rozwinięcie i utrzymuje aż do anulowania lub skasowania. **Gest/przycisk systemowego powrotu wychodzi z trybu** (`PopScope`) zamiast opuszczać ekran.
 
 ## 8. Sieć Wi-Fi: Master (serwer) + Klienci
 

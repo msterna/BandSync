@@ -6,6 +6,7 @@ import 'package:app_projekt/features/musician_profiles/domain/entities/musician_
 import 'package:app_projekt/features/musician_profiles/domain/entities/musician_role.dart';
 import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
+import 'package:app_projekt/features/songs/presentation/providers/song_selection_provider.dart';
 import 'package:app_projekt/features/songs/presentation/screens/songbook_screen.dart';
 
 /// Main app screen: hosts the [SongbookScreen] and shows the Settings,
@@ -82,8 +83,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     });
 
     final profileAsync = ref.watch(activeMusicianProfileProvider);
+    final selection = ref.watch(songbookSelectionProvider);
 
-    return Scaffold(
+    // Entering the multi-select mode always (re-)expands the app bar and
+    // keeps it open: the selection bar replaces the normal one below and
+    // has no hide (eye) action, so it cannot be collapsed until the user
+    // cancels or deletes.
+    ref.listen<bool>(
+      songbookSelectionProvider.select((state) => state.active),
+      (previous, next) {
+        if (next && !(previous ?? false)) _showAppBar();
+      },
+    );
+
+    // The system back gesture / button exits the selection mode instead of
+    // popping the screen while it is active.
+    return PopScope(
+      canPop: !selection.active,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) {
+          ref.read(songbookSelectionProvider.notifier).exit();
+        }
+      },
+      child: Scaffold(
       body: SafeArea(
         bottom: false,
         child: Builder(
@@ -106,7 +128,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   curve: Curves.easeInOut,
                   alignment: Alignment.topCenter,
                   child: _appBarVisible
-                      ? _buildAppBar(profileAsync)
+                      ? (selection.active
+                            ? _buildSelectionAppBar()
+                            : _buildAppBar(profileAsync))
                       : const SizedBox.shrink(),
                 ),
                 // The songbook always fills the remaining space from the
@@ -123,6 +147,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
         ),
+      ),
       ),
     );
   }
@@ -169,6 +194,97 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
       ],
     );
+  }
+
+  /// App bar shown while the songbook multi-select mode is active: a
+  /// "Zaznacz/odznacz wszystko" checkbox on the left (acting on the visible,
+  /// search-filtered songs), the selected counter in the title and the
+  /// "Skasuj" / "Anuluj" actions on the right. There is no hide (eye)
+  /// action, so the bar stays expanded until the mode ends.
+  Widget _buildSelectionAppBar() {
+    final selection = ref.watch(songbookSelectionProvider);
+    final visibleIds = selection.visibleSongIds;
+    final selectedCount = selection.selectedIds.length;
+    final someVisibleSelected =
+        visibleIds.any(selection.selectedIds.contains);
+
+    return AppBar(
+      centerTitle: true,
+      title: Text('Zaznaczono: $selectedCount'),
+      leading: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Tri-state: checked when every visible song is selected,
+          // indeterminate while only some are.
+          Checkbox(
+            value: selection.allVisibleSelected
+                ? true
+                : (someVisibleSelected ? null : false),
+            tristate: true,
+            onChanged: visibleIds.isEmpty
+                ? null
+                : (_) => ref
+                      .read(songbookSelectionProvider.notifier)
+                      .toggleAllVisible(),
+          ),
+          // Flexible + ellipsis: the wide test font (1.0 em/glyph) would
+          // otherwise overflow the fixed leading box; on-device fonts fit.
+          const Flexible(
+            child: Text(
+              'Zaznacz/odznacz wszystko',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      leadingWidth: 320.0,
+      actions: [
+        // Greyed out while nothing is selected.
+        TextButton.icon(
+          onPressed: selectedCount == 0
+              ? null
+              : () => _confirmDeleteSelectedSongs(selection.selectedIds),
+          icon: const Icon(Icons.delete_outline, size: 18),
+          label: const Text('Skasuj'),
+        ),
+        TextButton(
+          onPressed: () =>
+              ref.read(songbookSelectionProvider.notifier).exit(),
+          child: const Text('Anuluj'),
+        ),
+      ],
+    );
+  }
+
+  /// Confirmation dialog for the bulk delete; on confirm every selected
+  /// song is removed from the database and the selection mode ends.
+  Future<void> _confirmDeleteSelectedSongs(Set<String> songIds) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Skasuj zaznaczone utwory'),
+        content: Text(
+          'Czy na pewno chcesz usunąć zaznaczone utwory (${songIds.length})?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Anuluj'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Skasuj'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await ref
+        .read(songRepositoryProvider)
+        .deleteSongsByIds(songIds.toList());
+    invalidateSongbookProviders(ref);
+    ref.read(songbookSelectionProvider.notifier).exit();
   }
 }
 

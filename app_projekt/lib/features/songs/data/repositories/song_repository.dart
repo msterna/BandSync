@@ -1,9 +1,14 @@
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'package:app_projekt/core/database/app_database.dart';
 import 'package:app_projekt/features/songs/data/models/song_model.dart';
+
+/// SharedPreferences key holding the ordered list of recently opened song
+/// ids (most recent first).
+const String recentlyOpenedSongIdsKey = 'recently_opened_song_ids';
 
 // Repository interface for songs
 abstract class SongRepository {
@@ -17,6 +22,7 @@ abstract class SongRepository {
   Future<void> insertSong(SongModel song, List<AltTitleModel> altTitles, List<ChordSetModel> chordSets, List<SongTagModel> tags);
   Future<void> updateSong(SongModel song, List<AltTitleModel> altTitles, List<ChordSetModel> chordSets, List<SongTagModel> tags);
   Future<void> deleteSong(String songId);
+  Future<void> deleteSongsByIds(List<String> songIds);
   Future<void> deleteAllSongs();
   Future<List<String>> getAllTags();
   Future<List<SongModel>> getRecentlyOpenedSongs(int limit);
@@ -295,6 +301,29 @@ class SongRepositoryImpl implements SongRepository {
   }
 
   @override
+  Future<void> deleteSongsByIds(List<String> songIds) async {
+    if (songIds.isEmpty) return;
+    // One transaction: remove dependent rows first (foreign keys), then
+    // the songs themselves.
+    await database.transaction(() async {
+      await (database.delete(database.musicianNotes)..where((n) => n.songId.isIn(songIds))).go();
+      await (database.delete(database.songTags)..where((t) => t.songId.isIn(songIds))).go();
+      await (database.delete(database.chordSets)..where((c) => c.songId.isIn(songIds))).go();
+      await (database.delete(database.altTitles)..where((t) => t.songId.isIn(songIds))).go();
+      await (database.delete(database.songs)..where((s) => s.id.isIn(songIds))).go();
+    });
+    // Drop the deleted ids from the recently-opened list (SharedPreferences).
+    // The Drift table-update stream bumps `songDatabaseRevisionProvider`
+    // automatically on the deletions above, so every songbook view refreshes.
+    final prefs = await SharedPreferences.getInstance();
+    final stored = prefs.getStringList(recentlyOpenedSongIdsKey) ?? const <String>[];
+    final remaining = stored.where((id) => !songIds.contains(id)).toList();
+    if (remaining.length != stored.length) {
+      await prefs.setStringList(recentlyOpenedSongIdsKey, remaining);
+    }
+  }
+
+  @override
   Future<void> deleteAllSongs() async {
     // One transaction: remove dependent rows first (foreign keys), then
     // the songs themselves.
@@ -315,15 +344,36 @@ class SongRepositoryImpl implements SongRepository {
 
   @override
   Future<List<SongModel>> getRecentlyOpenedSongs(int limit) async {
-    // This would require a separate table or field for tracking recently opened songs
-    // For now, we'll return an empty list
-    return [];
+    // The ordered id list lives in SharedPreferences; deleted songs are
+    // pruned from it by `deleteSongsByIds`, but a pruned-id row can still
+    // linger if the app crashed between the two writes, so ids without a
+    // song are skipped here as well.
+    final prefs = await SharedPreferences.getInstance();
+    final storedIds = prefs.getStringList(recentlyOpenedSongIdsKey) ?? const <String>[];
+    if (storedIds.isEmpty) return [];
+
+    final ids = storedIds.take(limit).toList();
+    final songs = await (database.select(database.songs)..where((s) => s.id.isIn(ids))).get();
+    final songsById = {for (final song in songs) song.id: song};
+    // Preserve the recency order from the stored id list.
+    return ids
+        .map((id) => songsById[id])
+        .nonNulls
+        .map(_toModel)
+        .toList();
   }
 
   @override
   Future<void> markSongAsOpened(String songId) async {
-    // This would require a separate table or field for tracking recently opened songs
-    // For now, we'll do nothing
+    // Move the id to the front of the list (deduplicated), capped so the
+    // stored list never grows without bound.
+    final prefs = await SharedPreferences.getInstance();
+    final stored = prefs.getStringList(recentlyOpenedSongIdsKey) ?? const <String>[];
+    final updated = [
+      songId,
+      ...stored.where((id) => id != songId),
+    ].take(20).toList();
+    await prefs.setStringList(recentlyOpenedSongIdsKey, updated);
   }
 
   @override

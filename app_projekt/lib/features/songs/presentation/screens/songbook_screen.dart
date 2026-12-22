@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:app_projekt/features/settings/data/providers/settings_providers.dart';
 import 'package:app_projekt/features/songs/data/models/song_model.dart';
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
 import 'package:app_projekt/features/songs/domain/polish_collation.dart';
+import 'package:app_projekt/features/songs/presentation/providers/song_selection_provider.dart';
 import 'package:app_projekt/features/songs/presentation/widgets/alphabet_bar.dart';
 import 'package:app_projekt/features/songs/presentation/widgets/letter_grid.dart';
 import 'package:app_projekt/features/songs/presentation/widgets/search_bar.dart';
@@ -132,6 +134,20 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
     final tagsAsync = ref.watch(allTagsProvider);
 
     final results = resultsAsync.value;
+    // Mirror the currently visible (search-filtered) song ids into the
+    // selection state so the app bar's "Zaznacz/odznacz wszystko" acts on
+    // exactly the songs the user can see. The sync runs in a post-frame
+    // callback: HomeScreen's app bar watches the same provider, and
+    // modifying it during build would mark that widget dirty mid-frame.
+    final visibleSongIds = <String>[
+      ...?results?.titleMatches.map((song) => song.id),
+      ...?results?.lyricsMatches.map((song) => song.id),
+    ];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref
+          .read(songbookSelectionProvider.notifier)
+          .syncVisibleSongIds(visibleSongIds);
+    });
     final titleGroups = _groupByLetter(results?.titleMatches ?? const []);
     final lyricsGroups = _groupByLetter(results?.lyricsMatches ?? const []);
     final activeLetters = <String>{...titleGroups.keys, ...lyricsGroups.keys};
@@ -324,6 +340,7 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
     // Section headers follow the Polish alphabet too (`L, Ł, M`,
     // `S, Ś, T`, `Z, Ź, Ż`), not raw code-unit order.
     final letters = groups.keys.toList()..sort(comparePolishText);
+    final selection = ref.watch(songbookSelectionProvider);
     final isSearching = query.trim().isNotEmpty;
     final showSnippets = bucket == 'lyrics' && isSearching;
     // Tag subtitles only make sense in the first-tier (title) section.
@@ -350,9 +367,140 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
             altTitleMatch:
                 isSearchingTagMatch &&
                 results.altTitleMatchIds.contains(song.id),
+            selectionMode: selection.active,
+            selected: selection.selectedIds.contains(song.id),
+            // In the selection mode a tap toggles the song instead of
+            // opening the viewer.
+            onTap: selection.active
+                ? () => ref
+                      .read(songbookSelectionProvider.notifier)
+                      .toggle(song.id)
+                : null,
+            onLongPress: () => _handleSongLongPress(song),
           ),
       ],
     ];
+  }
+
+  /// Long press on a song tile: while the stage edit lock is on, only an
+  /// informational dialog is shown; otherwise the delete/select menu opens.
+  void _handleSongLongPress(SongModel song) {
+    if (ref.read(stageEditLockProvider).value ?? false) {
+      _showStageEditLockedDialog();
+      return;
+    }
+    _showSongActionsSheet(song);
+  }
+
+  /// Informational dialog shown when the stage edit lock blocks the
+  /// long-press menu. The whole dialog content is tappable (and the barrier
+  /// is dismissible), and a discreet "Dotknij, aby zamknąć" hint sits at
+  /// the bottom; tapping anywhere closes the dialog.
+  void _showStageEditLockedDialog() {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogContext) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => Navigator.of(dialogContext).pop(),
+        child: Material(
+          color: Theme.of(context).colorScheme.surface,
+          borderRadius: BorderRadius.circular(12.0),
+          child: SizedBox(
+            width: 320.0,
+            child: Padding(
+              padding: const EdgeInsets.all(20.0),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: const [
+                  Text(
+                    'Edycja zablokowana',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 18.0,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  SizedBox(height: 12.0),
+                  Text(
+                    'Blokada edycji scenicznej jest włączona w Ustawieniach. '
+                    'Wyłącz ją, aby zarządzać utworami w Śpiewniku.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 14.0),
+                  ),
+                  SizedBox(height: 16.0),
+                  Text(
+                    'Dotknij, aby zamknąć',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12.0, color: Colors.grey),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Long-press context menu: delete a single song or start the
+  /// multi-select mode with this song pre-selected.
+  Future<void> _showSongActionsSheet(SongModel song) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('Usuń'),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                _confirmDeleteSong(song);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.checklist),
+              title: const Text('Zaznacz'),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                ref
+                    .read(songbookSelectionProvider.notifier)
+                    .startWith(song.id);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Confirmation dialog for deleting a single song; on confirm the song is
+  /// removed from the database (cascading to its related rows and the
+  /// recently-opened list) and every songbook view refreshes.
+  Future<void> _confirmDeleteSong(SongModel song) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Usuń utwór'),
+        content: Text('Czy na pewno chcesz usunąć utwór „${song.title}”?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Anuluj'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Usuń'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await ref.read(songRepositoryProvider).deleteSongsByIds([song.id]);
+    invalidateSongbookProviders(ref);
   }
 
   /// Returns the first lyrics line containing [query] (case-insensitive),
