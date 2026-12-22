@@ -202,12 +202,12 @@ void main() {
         // The other musician's set is hidden from the card and the chips.
         expect(find.text('CHORDS_B'), findsNothing);
 
-        // Two visible sets → two chips, numbered over the visible list.
-        expect(find.text('Zestaw 1: Am'), findsOneWidget);
-        expect(find.text('Zestaw 2: G'), findsOneWidget);
+        // Two visible sets → two chips labelled with the key only.
+        expect(find.text('Am'), findsOneWidget);
+        expect(find.text('G'), findsOneWidget);
 
         // Switch to the first visible set via its chip.
-        await tester.tap(find.text('Zestaw 1: Am'));
+        await tester.tap(find.text('Am'));
         await tester.pumpAndSettle();
         expect(find.text('CHORDS_A1'), findsOneWidget);
         expect(find.text('CHORDS_A2'), findsNothing);
@@ -329,7 +329,7 @@ void main() {
         expect(find.text('CHORDS_I1'), findsNothing);
 
         // Switch to the other visible set via its chip.
-        await tester.tap(find.text('Zestaw 1: D'));
+        await tester.tap(find.text('D'));
         await tester.pumpAndSettle();
         expect(find.text('CHORDS_I1'), findsOneWidget);
         expect(find.text('CHORDS_I2'), findsNothing);

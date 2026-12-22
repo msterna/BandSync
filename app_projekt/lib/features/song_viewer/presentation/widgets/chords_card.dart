@@ -242,8 +242,9 @@ class _ChordsCardState extends ConsumerState<ChordsCard> {
               separatorBuilder: (_, _) => const SizedBox(width: 8),
               itemBuilder: (context, i) {
                 final selected = i == index;
+                final keyLabel = sets[i].key.trim();
                 return ChoiceChip(
-                  label: Text('Zestaw ${i + 1}: ${sets[i].key}'),
+                  label: Text(keyLabel.isEmpty ? 'Zestaw ${i + 1}' : keyLabel),
                   selected: selected,
                   onSelected: (_) => setState(() => _selectedSet = i),
                   backgroundColor: const Color(0xFF1A1A1A),
