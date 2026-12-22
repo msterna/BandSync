@@ -14,6 +14,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.1.22",
+          "buildVersion": "22",
+          "date": "2026-12-22T13:36:49+00:00",
+          "localizedDescription": "- Kompaktowy, wyśrodkowany dymek z wyraźną czcionką dla komunikatu „Edycja zablokowana” w Śpiewniku\n- Bardziej czytelny pasek zaznaczania w trybie multi-select (usunięty zbędny napis obok kratki zaznaczania w AppBar)",
+          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.22/BandSync.ipa",
+          "size": 10202704
+        },
+        {
           "version": "0.1.21",
           "buildVersion": "21",
           "date": "2026-12-22T12:27:18+00:00",
