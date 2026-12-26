@@ -908,6 +908,22 @@ class _ChordSetCardState extends ConsumerState<_ChordSetCard> {
               alignLabelWithHint: true,
             ),
           ),
+          // Hint for the chord-script markers: only the chord sheet renders
+          // them as superscript / subscript runs; lyrics and notes keep the
+          // characters literal.
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text(
+              'Wskazówka: użyj ^ dla indeksu górnego (np. G^sus4) oraz _ '
+              'dla dolnego (np. C^7+_d) — w karcie akordów znikną i '
+              'zostaną wypisane jako małe indeksy.',
+              style: TextStyle(
+                fontSize: 12,
+                color: Color(0xFF9E9E9E),
+                height: 1.35,
+              ),
+            ),
+          ),
         ],
       ),
     );

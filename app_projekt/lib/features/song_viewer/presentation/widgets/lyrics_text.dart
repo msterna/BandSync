@@ -2,7 +2,9 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:app_projekt/features/songs/domain/chord_script_parser.dart';
 import 'package:app_projekt/features/song_viewer/presentation/providers/font_size_provider.dart';
+import 'package:app_projekt/features/song_viewer/presentation/widgets/chord_script_layout.dart';
 
 /// The horizontal alignment of a lyrics block and its lines.
 enum LyricsAlignment {
@@ -62,6 +64,15 @@ class LyricsText extends ConsumerWidget {
   /// existing 1.35 for chords and continuous lyrics.
   final double lineHeight;
 
+  /// Parse the `^` (superscript) / `_` (subscript) chord-script markers in
+  /// this text and render them as reduced-size runs (stacked `^…_…` pairs
+  /// as one vertical column). ONLY the chord sheet (the chords card) turns
+  /// this on: song lyrics, vocalist slides and musician notes keep the
+  /// markers as literal text. A text without any parseable marker keeps the
+  /// plain single-[TextSpan] path — measurement and render stay
+  /// byte-identical to the pre-script behaviour.
+  final bool parseChordScript;
+
   const LyricsText({
     super.key,
     required this.text,
@@ -72,6 +83,7 @@ class LyricsText extends ConsumerWidget {
     this.alignment = LyricsAlignment.center,
     this.maxAutoSize = _defaultMaxAutoSize,
     this.lineHeight = _defaultLineHeight,
+    this.parseChordScript = false,
   });
 
   /// Default upper bound of the AUTO binary search (chord sheets and
@@ -115,6 +127,16 @@ class LyricsText extends ConsumerWidget {
     // original characters: there the width of a tab line never escapes
     // the viewport because the text reflows anyway.
     final text = monospace ? this.text.replaceAll('\t', ' ') : this.text;
+
+    // Chord-script markers (^ / _) are parsed ONLY for the chord section
+    // (the chords card sets [parseChordScript]): a sheet without any
+    // parseable marker keeps the plain single-[TextSpan] path — measure and
+    // render stay byte-identical to the pre-script behaviour — and lyrics,
+    // slides and notes never enable it, so their markers stay literal.
+    final ChordScriptLayout? scriptLayout =
+        monospace && parseChordScript && ChordScriptParser.hasMarkers(text)
+            ? ChordScriptLayout(text)
+            : null;
 
     final mode = ref
         .watch(songFontSizeModeProvider)
@@ -185,7 +207,15 @@ class LyricsText extends ConsumerWidget {
         final fixedSize = mode.fixedSize;
         final fontSize = fixedSize ??
             _autoFit(
-              text: text,
+              // With chord-script markers the fitted span tree carries
+              // WidgetSpans; the measurement painter must see exactly the
+              // placeholder boxes the render produces (same strings, same
+              // script style, same TextPainter path) or the fit would
+              // disagree with the drawn card.
+              spanFor: scriptLayout != null
+                  ? (style) => scriptLayout.buildSpan(style)
+                  : (style) => TextSpan(text: text, style: style),
+              placeholderFor: scriptLayout?.placeholderDimensions,
               maxWidth: boxWidth,
               maxHeight: boxHeight,
               noWrap: horizontal,
@@ -222,6 +252,14 @@ class LyricsText extends ConsumerWidget {
         final TextScaler? textScaler =
             fixedSize == null ? TextScaler.noScaling : null;
 
+        // The scaler the script runs must render with: AUTO fits (and
+        // measures) with `noScaling`, manual mode lets the iOS system
+        // scaler through — exactly the scaler the surrounding text gets,
+        // so the placeholder boxes and the drawn children never disagree
+        // under Dynamic Type.
+        final TextScaler scriptScaler =
+            fixedSize == null ? TextScaler.noScaling : mediaQuery.textScaler;
+
         // The horizontal chord layout is ALWAYS left-aligned (the chords sit
         // above their syllables with exact whitespace); the wrapped layout
         // follows the [alignment] parameter.
@@ -229,13 +267,21 @@ class LyricsText extends ConsumerWidget {
             ? TextAlign.left
             : TextAlign.center;
 
-        final content = Text(
-          text,
-          style: style,
-          textScaler: textScaler,
-          textAlign: textAlign,
-          softWrap: !horizontal,
-        );
+        final content = scriptLayout != null
+            ? Text.rich(
+                scriptLayout.buildSpan(style, textScaler: scriptScaler),
+                style: style,
+                textScaler: textScaler,
+                textAlign: textAlign,
+                softWrap: !horizontal,
+              )
+            : Text(
+                text,
+                style: style,
+                textScaler: textScaler,
+                textAlign: textAlign,
+                softWrap: !horizontal,
+              );
 
         if (horizontal) {
           // Safety net only: in AUTO mode the fitted line is at most
@@ -322,7 +368,7 @@ class LyricsText extends ConsumerWidget {
     required double maxHeight,
   }) {
     return _autoFit(
-      text: text,
+      spanFor: (style) => TextSpan(text: text, style: style),
       maxWidth: maxWidth,
       maxHeight: maxHeight,
       noWrap: true,
@@ -385,8 +431,17 @@ class LyricsText extends ConsumerWidget {
   ///
   /// [styleFor] produces the exact rendering style for a candidate size —
   /// the measurement and the render must never disagree on the font.
+  ///
+  /// [spanFor] builds the span tree that is measured AND rendered for a
+  /// candidate style (a plain [TextSpan] for marker-free text; the chord
+  /// script layout's `Text.rich` tree — with [WidgetSpan]s — when `^`/`_`
+  /// markers are present). [placeholderFor], when non-null, supplies the
+  /// [PlaceholderDimensions] the measurement painters must be given for the
+  /// span tree's placeholders, so the fitted size is computed against
+  /// exactly the boxes the render draws.
   static double _autoFit({
-    required String text,
+    required InlineSpan Function(TextStyle style) spanFor,
+    List<PlaceholderDimensions> Function(TextStyle style)? placeholderFor,
     required double maxWidth,
     required double maxHeight,
     required bool noWrap,
@@ -399,6 +454,8 @@ class LyricsText extends ConsumerWidget {
 
     bool fits(double size) {
       final style = styleFor(size);
+      final span = spanFor(style);
+      final placeholders = placeholderFor?.call(style);
 
       // Both painters pin `textScaler: TextScaler.noScaling` explicitly
       // (it is also the constructor default, but the pin makes the
@@ -408,20 +465,24 @@ class LyricsText extends ConsumerWidget {
       //
       // Natural width of the longest single line: no wrapping, no width cap.
       final natural = TextPainter(
-        text: TextSpan(text: text, style: style),
+        text: span,
         textDirection: TextDirection.ltr,
         textScaler: TextScaler.noScaling,
-      )..layout(maxWidth: double.infinity);
+      )
+        ..setPlaceholderDimensions(placeholders)
+        ..layout(maxWidth: double.infinity);
       if (natural.width > maxWidth) return false;
 
       // Total height of the block at the available width. For no-wrap
       // (monospace) chords the width check above already guarantees that
       // no line wraps, so the height is (line count) x line height.
       final block = TextPainter(
-        text: TextSpan(text: text, style: style),
+        text: span,
         textDirection: TextDirection.ltr,
         textScaler: TextScaler.noScaling,
-      )..layout(maxWidth: noWrap ? double.infinity : maxWidth);
+      )
+        ..setPlaceholderDimensions(placeholders)
+        ..layout(maxWidth: noWrap ? double.infinity : maxWidth);
       return block.height <= maxHeight;
     }
 

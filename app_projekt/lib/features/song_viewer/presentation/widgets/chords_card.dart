@@ -265,6 +265,10 @@ class _ChordsCardState extends ConsumerState<ChordsCard> {
             monospace: true,
             color: const Color(0xFFF5F5F5),
             padding: const EdgeInsets.all(16),
+            // Chord sheets only: `^`/`_` markers become reduced-size
+            // superscript / subscript runs (stacked pairs as one column);
+            // lyrics and notes never parse them.
+            parseChordScript: true,
           ),
         ),
       ],
