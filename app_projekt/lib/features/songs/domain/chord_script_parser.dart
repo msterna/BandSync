@@ -9,21 +9,26 @@
 /// Tokenisation rules (per the app specification):
 ///
 /// * `^` captures every character directly after it up to a whitespace
-///   character (`' '`, `'\t'`, `'\n'`), a slash (`'/'`) or the next
-///   marker (`^` / `_`) — e.g. `G^sus4` is the base `G` plus the
-///   superscript `sus4`, and `C^7/G` is `C` + superscript `7` + the plain
-///   `/G`.
-/// * `_` captures the same way, but a subscript attaches to a chord: the
-///   word directly before the marker must be empty (line start, after
-///   whitespace or after a `/` chord separator) or chord-like — `C_e` is
-///   the base `C` plus the subscript `e`, `C/_d` keeps the `/` as plain
-///   text and captures the subscript `d` right after it, while `CHORDS_A`
-///   or `word_e` keep the underscore literal so stored names render
-///   exactly as saved.
-/// * When one chord carries both markers (`C^7+_d`, `C^7_3`, `_d^7`), the
-///   two runs are merged into a single [ChordScriptStacked] token: the
-///   `^` content is always the upper part and the `_` content the lower
-///   part, regardless of the written order.
+///   character (`' '`, `'\t'`, `'\n'`, `'\r'`), a slash (`'/'`) or the
+///   next marker (`^` / `_`) — e.g. `G^sus4` is the base `G` plus the
+///   superscript `sus4`. A slash AFTER other run content ends the run and
+///   starts the plain bass chord: `C^7/G` is `C` + superscript `7` +
+///   `/G`, and likewise `C_a/G`.
+/// * A slash DIRECTLY after the marker joins the run instead of ending
+///   it: `C_/a` is `C` + subscript `/a`, `C^/7` is `C` + superscript
+///   `/7`.
+/// * `_` opens a subscript if and only if the character directly before
+///   it exists and is NOT whitespace: `C_a` / `a_c` attach the subscript
+///   to the preceding character, `/_a` keeps the `/` as plain text and
+///   captures `a` — while `C _a`, `_a` at the start of a line and `___`
+///   keep the underscore as literal text.
+/// * When one chord carries both markers (`C^7+_d`, `C^7_3`, `x_d^7`),
+///   the two runs are merged into a single [ChordScriptStacked] token:
+///   the `^` content is always the upper part and the `_` content the
+///   lower part, regardless of the written order. (A marker-first `_…^…`
+///   pair at the very START of the text does not stack — the leading `_`
+///   has no preceding character, so it stays literal: `_d^7` is the text
+///   `_d` plus the superscript `7`.)
 /// * Safety: a lone `^` / `_` whose capture is empty (immediately followed
 ///   by a whitespace, a slash, another marker or the end of the text) is
 ///   kept as a plain literal character.
@@ -83,20 +88,12 @@ class ChordScriptParser {
   /// (chord separators such as `C^7/G`) and the two markers themselves.
   static final RegExp _terminator = RegExp(r'[\s/^_]');
 
-  /// A chord-like token: root letter A–G, optional accidental, optional
-  /// known quality suffix and trailing digits (`C`, `Bm`, `Am7`, `F#m7`,
-  /// `A7sus4`, `Cadd9`). Used by the `_` subscript rule — a subscript
-  /// attaches to a chord, so a `_` only opens a subscript run when the word
-  /// before it is empty (line start / after whitespace) or chord-like. A `_`
-  /// glued to a longer word (`CHORDS_A`, `word_e`) is a literal underscore
-  /// and stored names render exactly as saved.
-  static final RegExp _chordLike = RegExp(
-    r'^[A-G](#|b)?[0-9]*(m|maj|min|dim|aug|sus|add|alt)?[0-9]*$',
-  );
-
-  /// Splits a plain run into words; used by the `_` rule to find the word
-  /// immediately preceding a subscript candidate.
-  static final RegExp _words = RegExp(r'\s+');
+  /// The whitespace characters that block a subscript: a `_` directly
+  /// after one of them (or after nothing at all — the start of the text)
+  /// is a literal character, never a subscript marker.
+  static bool _isWhitespace(String c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+  }
 
   /// Whether [text] contains at least one parseable script marker (a `^`
   /// or `_` with a non-empty capture). The chord renderer uses this as the
@@ -128,31 +125,26 @@ class ChordScriptParser {
         continue;
       }
 
-      // A subscript attaches to a chord: the `_` opens a subscript run only
-      // when the word directly before it (the tail of the pending plain
-      // run, after the last whitespace OR `/` chord separator) is empty —
-      // line start, after whitespace or right after a slash (`C/_d`,
-      // `C^7+ /_d`) — or chord-like (`C_e`, `G_e`, `Bm_e`, `C/G_e`). A `_`
-      // glued to a longer word (`CHORDS_A`, `word_e`) is a literal
-      // underscore, so stored names render exactly as saved. The paired
-      // `^…_…` form is merged by the `^` handler below and never reaches
-      // this branch.
-      if (marker == '_') {
-        final lastWord = text
-            .substring(plainStart, i)
-            .split(_words)
-            .last
-            .split('/')
-            .last;
-        if (lastWord.isNotEmpty && !_chordLike.hasMatch(lastWord)) {
-          i++;
-          continue;
-        }
+      // A subscript opens if and only if the character directly before the
+      // `_` exists and is not whitespace: `C_a` / `a_c` attach the run to
+      // the preceding character, `/_a` keeps the slash as plain text and
+      // captures `a` — while `C _a`, `_a` at the start of the text and
+      // `___` stay literal. The paired `^…_…` form is merged by the
+      // capture logic below and never reaches this branch.
+      if (marker == '_' && (i == 0 || _isWhitespace(text[i - 1]))) {
+        i++;
+        continue;
       }
 
       // Capture the run directly after the marker up to the first
-      // terminator (whitespace, '/' or the next marker).
+      // terminator (whitespace, '/' or the next marker). A '/' DIRECTLY
+      // after the marker joins the run instead of ending it (`C_/a` →
+      // subscript `/a`, `C^/7` → superscript `/7`); a '/' anywhere later
+      // ends the run and starts the plain bass chord (`C^7/G`, `C_a/G`).
       var j = i + 1;
+      if (j < text.length && text[j] == '/') {
+        j++;
+      }
       while (j < text.length && !_terminator.hasMatch(text[j])) {
         j++;
       }

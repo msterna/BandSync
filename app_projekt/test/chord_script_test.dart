@@ -1,10 +1,13 @@
 // Chord-script tests for the `^` (superscript) / `_` (subscript) markers:
 //
-// 1. Parser unit tests — `G^sus4`, `C^7/G`, stacked `C^7+_d` / `_d^7`,
+// 1. Parser unit tests — `G^sus4`, `C^7/G`, stacked `C^7+_d`,
 //    markers right after a slash (`C/_d`, `C^7+ /_d`, `C/^7`),
-//    whitespace/newline preservation, lone-marker literals, `hasMarkers`,
-//    and the glued-underscore rule (a `_` inside a word, as in the
-//    `CHORDS_A` fixtures, stays literal).
+//    whitespace/newline preservation, lone-marker literals and `hasMarkers`,
+//    plus the refined marker rules: `_` opens a subscript iff the character
+//    directly before it exists and is not whitespace (`C_a` / `a_c` parse,
+//    `C _a` / `_a` at the start / `___` stay text), a slash DIRECTLY after
+//    the marker joins the run (`C_/a` → subscript `/a`) while a later slash
+//    ends it and starts the bass chord (`C^7/G`, `C_a/G`).
 // 2. Render tests — a chord sheet with markers renders WidgetSpans inside
 //    the card (393 x 852 AUTO), the line never crosses the card margins,
 //    stacked blocks keep their column order, and a marker-free sheet stays
@@ -15,9 +18,10 @@
 //    stacked `C^7+_d a` keeps both parts visible (`7+` above `d`, `a` right
 //    of the column), a single `^` run sits at the TOP of the line lowered
 //    by the internal top inset (slightly overlapping the base letter's cap
-//    instead of hanging above it) and a single `_` run hugs the BOTTOM
-//    edge (never vertically centred, never clipped by the line's
-//    StrutStyle).
+//    instead of hanging above it), a single `_` run hugs the BOTTOM edge
+//    (never vertically centred, never clipped by the line's StrutStyle),
+//    and the narrowed index boxes leave exactly ONE space between
+//    `F^7+_c` and `G^6` (plus the 2D AUTO fit into a narrow box).
 import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart';
@@ -106,6 +110,74 @@ void main() {
       ]);
     });
 
+    test('subscript examples: C_a and /_a', () {
+      _expectTokens(ChordScriptParser.parse('C_a'), [
+        ChordScriptText('C'),
+        ChordScriptSubscript('a'),
+      ]);
+      // The `/` directly before the `_` is plain text; the `_` opens the
+      // subscript right behind it.
+      _expectTokens(ChordScriptParser.parse('/_a'), [
+        ChordScriptText('/'),
+        ChordScriptSubscript('a'),
+      ]);
+    });
+
+    test('`_` after whitespace or at the start stays plain text', () {
+      _expectTokens(ChordScriptParser.parse('C _a'), [
+        ChordScriptText('C _a'),
+      ]);
+      _expectTokens(ChordScriptParser.parse('_a'), [
+        ChordScriptText('_a'),
+      ]);
+      _expectTokens(ChordScriptParser.parse('___'), [
+        ChordScriptText('___'),
+      ]);
+      // Tab and newline are whitespace too.
+      _expectTokens(ChordScriptParser.parse('C\t_a'), [
+        ChordScriptText('C\t_a'),
+      ]);
+      _expectTokens(ChordScriptParser.parse('C\n_a'), [
+        ChordScriptText('C\n_a'),
+      ]);
+    });
+
+    test('a slash DIRECTLY after the marker joins the run: C_/a, C^/7', () {
+      _expectTokens(ChordScriptParser.parse('C_/a'), [
+        ChordScriptText('C'),
+        ChordScriptSubscript('/a'),
+      ]);
+      _expectTokens(ChordScriptParser.parse('C^/7'), [
+        ChordScriptText('C'),
+        ChordScriptSuperscript('/7'),
+      ]);
+    });
+
+    test('a slash AFTER other run content ends the run: C_a/G', () {
+      _expectTokens(ChordScriptParser.parse('C_a/G'), [
+        ChordScriptText('C'),
+        ChordScriptSubscript('a'),
+        ChordScriptText('/G'),
+      ]);
+    });
+
+    test('full line mixes: a a_c F^7+ G^6 and F^7+_c G^6', () {
+      _expectTokens(ChordScriptParser.parse('a a_c F^7+ G^6'), [
+        ChordScriptText('a a'),
+        ChordScriptSubscript('c'),
+        ChordScriptText(' F'),
+        ChordScriptSuperscript('7+'),
+        ChordScriptText(' G'),
+        ChordScriptSuperscript('6'),
+      ]);
+      _expectTokens(ChordScriptParser.parse('F^7+_c G^6'), [
+        ChordScriptText('F'),
+        ChordScriptStacked(upper: '7+', lower: 'c'),
+        ChordScriptText(' G'),
+        ChordScriptSuperscript('6'),
+      ]);
+    });
+
     test('subscript attaches to the last chord word: C G_e', () {
       _expectTokens(ChordScriptParser.parse('C G_e'), [
         ChordScriptText('C G'),
@@ -113,15 +185,21 @@ void main() {
       ]);
     });
 
-    test('`_` glued to a non-chord word stays literal (CHORDS_A)', () {
-      // Stored names like the `CHORDS_A` fixtures of the visibility tests
-      // must render exactly as saved — a `_` glued to a non-chord word is
-      // never a subscript marker.
+    test('`_` after ANY non-whitespace character opens a subscript', () {
+      // The subscript rule is purely positional: a `_` directly behind a
+      // non-whitespace character always opens a subscript run — there is
+      // no chord-like restriction (CHORDS_A, word_e, a_c all parse).
       _expectTokens(ChordScriptParser.parse('CHORDS_A'), [
-        ChordScriptText('CHORDS_A'),
+        ChordScriptText('CHORDS'),
+        ChordScriptSubscript('A'),
       ]);
       _expectTokens(ChordScriptParser.parse('word_e'), [
-        ChordScriptText('word_e'),
+        ChordScriptText('word'),
+        ChordScriptSubscript('e'),
+      ]);
+      _expectTokens(ChordScriptParser.parse('a_c'), [
+        ChordScriptText('a'),
+        ChordScriptSubscript('c'),
       ]);
     });
 
@@ -132,8 +210,17 @@ void main() {
       ]);
     });
 
-    test('stacked pair, marker-first: _d^7', () {
+    test('marker-first `_` at the very start stays literal: _d^7', () {
+      // The `_` rule needs a preceding non-whitespace character — at
+      // position 0 there is none, so the underscore stays text and only
+      // the `^7` run parses. Marker-first stacking still works once a
+      // preceding character exists (`C/_d^7`).
       _expectTokens(ChordScriptParser.parse('_d^7'), [
+        ChordScriptText('_d'),
+        ChordScriptSuperscript('7'),
+      ]);
+      _expectTokens(ChordScriptParser.parse('C/_d^7'), [
+        ChordScriptText('C/'),
         ChordScriptStacked(upper: '7', lower: 'd'),
       ]);
     });
@@ -266,19 +353,42 @@ void main() {
       expect(ChordScriptParser.hasMarkers('C^7+ /_d'), isTrue);
     });
 
-    test('false for a `_` glued to a non-chord word (stored names)', () {
-      expect(ChordScriptParser.hasMarkers('CHORDS_A'), isFalse);
-      expect(ChordScriptParser.hasMarkers('word_e'), isFalse);
-      expect(ChordScriptParser.hasMarkers('CHORDS_B1'), isFalse);
+    test('true for a `_` after any non-whitespace character', () {
+      expect(ChordScriptParser.hasMarkers('CHORDS_A'), isTrue);
+      expect(ChordScriptParser.hasMarkers('word_e'), isTrue);
+      expect(ChordScriptParser.hasMarkers('CHORDS_B1'), isTrue);
+    });
+
+    test('false for `_` after whitespace or at the start', () {
+      expect(ChordScriptParser.hasMarkers('C _a'), isFalse);
+      expect(ChordScriptParser.hasMarkers('_a'), isFalse);
+      expect(ChordScriptParser.hasMarkers('___'), isFalse);
     });
   });
 
   group('ChordScriptLayout placeholder geometry', () {
-    /// One monospace glyph advance of [base] — the same measurement the
-    /// layout uses for its `glyphs × charWidth` grid maths.
-    double charWidthOf(TextStyle base) {
+    /// One monospace glyph advance of the SINGLE script font (0.65x of
+    /// [base]) — the width unit the layout uses for single `^` / `_` boxes.
+    double singleScriptCharWidthOf(TextStyle base) {
       final painter = TextPainter(
-        text: TextSpan(text: 'M', style: base),
+        text: TextSpan(
+          text: 'M',
+          style: ChordScriptLayout.scriptStyleOf(base),
+        ),
+        textDirection: TextDirection.ltr,
+        textScaler: TextScaler.noScaling,
+      )..layout();
+      return painter.size.width;
+    }
+
+    /// One monospace glyph advance of the STACKED script font (0.46x of
+    /// [base]) — the width unit of the vertical `^_` block.
+    double stackedScriptCharWidthOf(TextStyle base) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: 'M',
+          style: ChordScriptLayout.stackedStyleOf(base),
+        ),
         textDirection: TextDirection.ltr,
         textScaler: TextScaler.noScaling,
       )..layout();
@@ -319,10 +429,12 @@ void main() {
       expect(placeholder.size.height, closeTo(lineHeightOf(base), 0.01),
           reason: 'stacked box must span exactly one rendered line');
 
-      // Width = max(upper, lower) monospace glyph counts × one glyph
-      // advance ('7+' is 2 glyphs, 'd' is 1 → 2 columns).
+      // Width = max(upper, lower) glyph counts ('7+' is 2 glyphs, 'd' is
+      // 1 → 2 columns) × the STACKED script font advance + the 1 px
+      // sub-pixel slack — the box hugs the rendered index instead of the
+      // old base-grid columns.
       expect(placeholder.size.width,
-          closeTo(2 * charWidthOf(base), 0.01));
+          closeTo(2 * stackedScriptCharWidthOf(base) + 1.0, 0.01));
     });
 
     test('single superscript/subscript placeholders are full-line boxes', () {
@@ -341,11 +453,12 @@ void main() {
         expect(placeholder.size.height, closeTo(lineHeightOf(base), 0.01),
             reason: 'every script box spans exactly one rendered line');
       }
-      // '7+' is 2 glyphs wide, 'd' is 1.
+      // '7+' is 2 glyphs wide, 'd' is 1 — measured with the SINGLE script
+      // font advance (no slack on single runs).
       expect(placeholders[0].size.width,
-          closeTo(2 * charWidthOf(base), 0.01));
+          closeTo(2 * singleScriptCharWidthOf(base), 0.01));
       expect(placeholders[1].size.width,
-          closeTo(1 * charWidthOf(base), 0.01));
+          closeTo(1 * singleScriptCharWidthOf(base), 0.01));
     });
 
     test('span tree has one WidgetSpan per script token', () {
@@ -565,6 +678,59 @@ void main() {
       await database.close();
     });
 
+    testWidgets('F^7+_c G^6 in 2D AUTO fits a narrow box without overflow',
+        (tester) async {
+      tester.view.physicalSize = const Size(393 * 3, 852 * 3);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: ThemeData(useMaterial3: true),
+            home: const Scaffold(
+              body: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 180,
+                  height: 120,
+                  child: LyricsText(
+                    text: 'F^7+_c G^6',
+                    monospace: true,
+                    horizontal: true,
+                    parseChordScript: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // All three index parts render…
+      expect(find.text('7+'), findsOneWidget);
+      expect(find.text('c'), findsOneWidget);
+      expect(find.text('6'), findsOneWidget);
+      // …and the fitted line (base runs + the NARROWED placeholder boxes,
+      // which the measurement painter sees one-for-one) never crosses the
+      // 180 px box: the AUTO fit box is 180 − 2 px slack.
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find
+            .descendant(
+              of: find.byType(LyricsText),
+              matching: find.byType(RichText),
+            )
+            .first,
+      );
+      expect(paragraph.size.width, lessThanOrEqualTo(178.5),
+          reason: 'AUTO must fit the line into the 180 px box (178 px '
+              'after the 2 px slack); got ${paragraph.size.width}');
+
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('marker-free sheet keeps the plain single-Text path',
         (tester) async {
       tester.view.physicalSize = const Size(393 * 3, 852 * 3);
@@ -735,6 +901,39 @@ void main() {
       expect(aBox.left, greaterThanOrEqualTo(columnRight - 0.5),
           reason: 'a must sit right of the 7+/d column, got a.left='
               '${aBox.left} vs column right edge $columnRight');
+
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('F^7+_c G^6: the gap between the 7+ column and G is ONE '
+        'space — the narrowed box leaves no artificial dead air',
+        (tester) async {
+      await pumpChords(tester, 'F^7+_c G^6');
+
+      final upperBox = tester.getRect(find.text('7+'));
+      final paragraph =
+          tester.renderObject<RenderParagraph>(chordParagraph());
+      // Composed text: 'F' + placeholder + ' G' + placeholder — offsets
+      // 0='F', 1=box, 2=' ', 3='G', 4=box.
+      final spaceBox = paragraph.getBoxesForSelection(
+        const TextSelection(baseOffset: 2, extentOffset: 3),
+      ).first.toRect();
+      final gBox = paragraph.getBoxesForSelection(
+        const TextSelection(baseOffset: 3, extentOffset: 4),
+      ).first.toRect();
+
+      // The horizontal distance from the right edge of '7+' to the left
+      // edge of 'G' must equal a single space plus the 1 px sub-pixel
+      // slack of the stacked box. The old base-grid width (2 base glyph
+      // columns) stretched this gap by ~2 base characters — the assertion
+      // below fails by tens of pixels on that geometry.
+      final gap = gBox.left - upperBox.right;
+      expect(gap, closeTo(spaceBox.width, 2.5),
+          reason: 'the 7+ → G gap must be one space (+1 px slack), got '
+              'gap=$gap vs space=${spaceBox.width}');
+      // Sanity: the gap is NOT stretched by even one base glyph.
+      expect(gap, lessThan(spaceBox.width + 12.0),
+          reason: 'gap $gap must stay within slack of a single space');
 
       expect(tester.takeException(), isNull);
     });

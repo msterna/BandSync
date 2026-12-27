@@ -123,8 +123,8 @@ void main() {
         await _pump(
           tester,
           _roleView('Gitara', gitara, [
-            _set(key: 'D', chords: 'CHORDS_B1', visible: [instrument.profileId]),
-            _set(key: 'E', chords: 'CHORDS_B2', visible: [instrument.profileId]),
+            _set(key: 'D', chords: 'CHORDSB1', visible: [instrument.profileId]),
+            _set(key: 'E', chords: 'CHORDSB2', visible: [instrument.profileId]),
           ]),
         );
 
@@ -132,8 +132,8 @@ void main() {
           find.text('Brak zestawów akordów przypisanych do tego profilu'),
           findsOneWidget,
         );
-        expect(find.text('CHORDS_B1'), findsNothing);
-        expect(find.text('CHORDS_B2'), findsNothing);
+        expect(find.text('CHORDSB1'), findsNothing);
+        expect(find.text('CHORDSB2'), findsNothing);
       },
     );
 
@@ -153,16 +153,16 @@ void main() {
           _roleView('Gitara', gitara, [
             _set(
               key: 'Am',
-              chords: 'CHORDS_A',
+              chords: 'CHORDSA',
               visible: [gitara.profileId],
               defaults: [gitara.profileId],
             ),
-            _set(key: 'D', chords: 'CHORDS_B', visible: [instrument.profileId]),
+            _set(key: 'D', chords: 'CHORDSB', visible: [instrument.profileId]),
           ]),
         );
 
-        expect(find.text('CHORDS_A'), findsOneWidget);
-        expect(find.text('CHORDS_B'), findsNothing);
+        expect(find.text('CHORDSA'), findsOneWidget);
+        expect(find.text('CHORDSB'), findsNothing);
         // A single visible set renders without the chip switcher.
         expect(find.byType(ChoiceChip), findsNothing);
       },
@@ -183,24 +183,24 @@ void main() {
           tester,
           _roleView('Gitara', gitara, [
             // First visible set — not the default for Gitara.
-            _set(key: 'Am', chords: 'CHORDS_A1', visible: [gitara.profileId]),
+            _set(key: 'Am', chords: 'CHORDSA1', visible: [gitara.profileId]),
             // Second visible set — the default for Gitara, so it opens first.
             _set(
               key: 'G',
-              chords: 'CHORDS_A2',
+              chords: 'CHORDSA2',
               visible: [gitara.profileId],
               defaults: [gitara.profileId],
             ),
             // Another musician's set — hidden entirely.
-            _set(key: 'D', chords: 'CHORDS_B', visible: [instrument.profileId]),
+            _set(key: 'D', chords: 'CHORDSB', visible: [instrument.profileId]),
           ]),
         );
 
         // The default set for Gitara opens, not the first visible one.
-        expect(find.text('CHORDS_A2'), findsOneWidget);
-        expect(find.text('CHORDS_A1'), findsNothing);
+        expect(find.text('CHORDSA2'), findsOneWidget);
+        expect(find.text('CHORDSA1'), findsNothing);
         // The other musician's set is hidden from the card and the chips.
-        expect(find.text('CHORDS_B'), findsNothing);
+        expect(find.text('CHORDSB'), findsNothing);
 
         // Two visible sets → two chips labelled with the key only.
         expect(find.text('Am'), findsOneWidget);
@@ -209,8 +209,8 @@ void main() {
         // Switch to the first visible set via its chip.
         await tester.tap(find.text('Am'));
         await tester.pumpAndSettle();
-        expect(find.text('CHORDS_A1'), findsOneWidget);
-        expect(find.text('CHORDS_A2'), findsNothing);
+        expect(find.text('CHORDSA1'), findsOneWidget);
+        expect(find.text('CHORDSA2'), findsNothing);
       },
     );
 
@@ -229,8 +229,8 @@ void main() {
           tester,
           _roleView('Gitara', gitara, [
             // Empty visibleProfileIds → assigned to nobody.
-            _set(key: 'C', chords: 'CHORDS_UNASSIGNED'),
-            _set(key: 'D', chords: 'CHORDS_B', visible: [instrument.profileId]),
+            _set(key: 'C', chords: 'CHORDSUNASSIGNED'),
+            _set(key: 'D', chords: 'CHORDSB', visible: [instrument.profileId]),
           ]),
         );
 
@@ -239,8 +239,8 @@ void main() {
           find.text('Brak zestawów akordów przypisanych do tego profilu'),
           findsOneWidget,
         );
-        expect(find.text('CHORDS_UNASSIGNED'), findsNothing);
-        expect(find.text('CHORDS_B'), findsNothing);
+        expect(find.text('CHORDSUNASSIGNED'), findsNothing);
+        expect(find.text('CHORDSB'), findsNothing);
       },
     );
   });
@@ -263,7 +263,7 @@ void main() {
         await _pump(
           tester,
           _roleView('Instrument', instrument, [
-            _set(key: 'Am', chords: 'CHORDS_A', visible: [gitara.profileId]),
+            _set(key: 'Am', chords: 'CHORDSA', visible: [gitara.profileId]),
           ]),
         );
 
@@ -271,7 +271,7 @@ void main() {
           find.text('Brak zestawów akordów przypisanych do tego profilu'),
           findsOneWidget,
         );
-        expect(find.text('CHORDS_A'), findsNothing);
+        expect(find.text('CHORDSA'), findsNothing);
       },
     );
 
@@ -289,18 +289,18 @@ void main() {
         await _pump(
           tester,
           _roleView('Instrument', instrument, [
-            _set(key: 'Am', chords: 'CHORDS_A', visible: [gitara.profileId]),
+            _set(key: 'Am', chords: 'CHORDSA', visible: [gitara.profileId]),
             _set(
               key: 'D',
-              chords: 'CHORDS_I',
+              chords: 'CHORDSI',
               visible: [instrument.profileId],
               defaults: [instrument.profileId],
             ),
           ]),
         );
 
-        expect(find.text('CHORDS_I'), findsOneWidget);
-        expect(find.text('CHORDS_A'), findsNothing);
+        expect(find.text('CHORDSI'), findsOneWidget);
+        expect(find.text('CHORDSA'), findsNothing);
       },
     );
 
@@ -314,10 +314,10 @@ void main() {
         await _pump(
           tester,
           _roleView('Instrument', instrument, [
-            _set(key: 'D', chords: 'CHORDS_I1', visible: [instrument.profileId]),
+            _set(key: 'D', chords: 'CHORDSI1', visible: [instrument.profileId]),
             _set(
               key: 'G',
-              chords: 'CHORDS_I2',
+              chords: 'CHORDSI2',
               visible: [instrument.profileId],
               defaults: [instrument.profileId],
             ),
@@ -325,14 +325,14 @@ void main() {
         );
 
         // The default set for Instrument opens first.
-        expect(find.text('CHORDS_I2'), findsOneWidget);
-        expect(find.text('CHORDS_I1'), findsNothing);
+        expect(find.text('CHORDSI2'), findsOneWidget);
+        expect(find.text('CHORDSI1'), findsNothing);
 
         // Switch to the other visible set via its chip.
         await tester.tap(find.text('D'));
         await tester.pumpAndSettle();
-        expect(find.text('CHORDS_I1'), findsOneWidget);
-        expect(find.text('CHORDS_I2'), findsNothing);
+        expect(find.text('CHORDSI1'), findsOneWidget);
+        expect(find.text('CHORDSI2'), findsNothing);
       },
     );
   });

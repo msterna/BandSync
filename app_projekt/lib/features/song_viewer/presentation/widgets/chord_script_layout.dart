@@ -33,11 +33,16 @@ import 'package:app_projekt/features/songs/domain/chord_script_parser.dart';
 ///   with `MainAxisAlignment.spaceBetween` (upper on top — lowered by the
 ///   same inset as a single superscript — lower on the bottom) inside a
 ///   fixed `SizedBox`.
-/// * Widths are pure monospace grid maths: `glyphs × charWidth`, where
-///   `charWidth` is ONE glyph advance measured with the very base style and
-///   scaler the text renders with. A stacked block is
-///   `max(upper.length, lower.length)` glyphs wide, so the monospace columns
-///   above the lyric text stay aligned.
+/// * Widths hug the RENDERED index, not the base grid: every box is
+///   `glyphs × charWidth`, where `charWidth` is ONE glyph advance of the
+///   INDEX font — 0.65x for a single run, 0.46x for a stacked block —
+///   measured with the very same monospace [TextPainter] and scaler the
+///   base probe uses. A stacked block adds a 1 px sub-pixel slack
+///   ([stackedWidthSlackPx]) so its `Text`s can never wrap or clip. A box
+///   therefore ends right behind the last index glyph: the single space
+///   between `F^7+_c` and `G^6` reads as ONE space instead of being
+///   stretched by the old base-glyph columns (~2 base glyphs of dead air
+///   to the right of every index).
 /// * Measure/render identity: [buildSpan] (render) and
 ///   [placeholderDimensions] (AUTO measurement) derive every box from the
 ///   SAME shared formulas — the fitted line can never cross the card
@@ -67,6 +72,14 @@ class ChordScriptLayout {
   /// inside the one-line box (1.0–1.35x the base font) without overflow
   /// and without any part being clipped by the line's StrutStyle.
   static const double stackedScale = 0.46;
+
+  /// Sub-pixel slack added to the WIDTH of a stacked block only: the two
+  /// reduced-size `Text`s are measured with the same painter as the box,
+  /// but the engine's advance rounding can make the rendered run a hair
+  /// wider than the measurement — the slack guarantees neither part ever
+  /// wraps or clips inside the fixed box. Single runs keep the exact
+  /// `glyphs × charWidth` box.
+  static const double stackedWidthSlackPx = 1.0;
 
   /// Internal TOP inset of a superscript run, as a fraction of the measured
   /// line height (~0.14 × lineHeight ≈ 0.19 × the base font). Pinned to the
@@ -106,20 +119,29 @@ class ChordScriptLayout {
     );
   }
 
-  /// One probe of the base font: the monospace glyph advance ([charWidth])
-  /// AND the engine's own rendered line height ([lineHeight] =
-  /// `TextPainter.preferredLineHeight` of the very base style under
-  /// [textScaler]) — measured with a single [TextPainter] run.
+  /// One probe of the rendering metrics, all measured with the SAME
+  /// monospace [TextPainter] under [textScaler]:
   ///
-  /// The line height is deliberately taken FROM THE ENGINE instead of the
-  /// `fontSize × height` formula: the engine quantises the line box (e.g.
-  /// 24 px × 1.35 lays out as 32.0, not 32.4), so a formula-sized box is a
-  /// hair TALLER than the line, grows it by a couple of pixels and never
-  /// coincides with it. `preferredLineHeight` is exactly the height the
-  /// surrounding line gets, so a bottom-aligned box of this height overlaps
-  /// the line perfectly at every font size, font and Dynamic Type scaler —
-  /// and the AUTO measurement (same painter path) sees the same number.
-  static ({double charWidth, double lineHeight}) _probeMetrics(
+  /// * [lineHeight] — the engine's own rendered line height
+  ///   (`preferredLineHeight` of the base style), deliberately taken FROM
+  ///   THE ENGINE instead of the `fontSize × height` formula: the engine
+  ///   quantises the line box (e.g. 24 px × 1.35 lays out as 32.0, not
+  ///   32.4), so a formula-sized box is a hair TALLER than the line, grows
+  ///   it by a couple of pixels and never coincides with it.
+  ///   `preferredLineHeight` is exactly the height the surrounding line
+  ///   gets, so a bottom-aligned box of this height overlaps the line
+  ///   perfectly at every font size, font and Dynamic Type scaler — and
+  ///   the AUTO measurement (same painter path) sees the same number.
+  /// * [singleScriptCharWidth] — ONE glyph advance of the 0.65x single
+  ///   index font, and [stackedScriptCharWidth] — one of the 0.46x stacked
+  ///   font: the boxes are sized with the index font's OWN advance (not
+  ///   the base grid's), so every box ends right behind the last rendered
+  ///   index glyph and never leaves dead air to its right.
+  static ({
+    double lineHeight,
+    double singleScriptCharWidth,
+    double stackedScriptCharWidth,
+  }) _probeMetrics(
     TextStyle base,
     TextScaler textScaler,
   ) {
@@ -128,22 +150,37 @@ class ChordScriptLayout {
       textDirection: TextDirection.ltr,
       textScaler: textScaler,
     )..layout();
+    final lineHeight = painter.preferredLineHeight;
+
+    painter.text = TextSpan(text: 'M', style: scriptStyleOf(base));
+    painter.layout();
+    final singleScriptCharWidth = painter.size.width;
+
+    painter.text = TextSpan(text: 'M', style: stackedStyleOf(base));
+    painter.layout();
+    final stackedScriptCharWidth = painter.size.width;
+
     return (
-      charWidth: painter.size.width,
-      lineHeight: painter.preferredLineHeight,
+      lineHeight: lineHeight,
+      singleScriptCharWidth: singleScriptCharWidth,
+      stackedScriptCharWidth: stackedScriptCharWidth,
     );
   }
 
-  /// The placeholder box of a script token: [glyphs] monospace columns wide
-  /// and the full [boxHeight] tall. THE single source of both box dimensions
-  /// — [buildSpan] and [placeholderDimensions] call it for the same token,
+  /// The placeholder box of a script token: [glyphs] index-font columns wide
+  /// (plus the optional [widthSlack] sub-pixel margin) and the full
+  /// [boxHeight] tall. THE single source of both box dimensions —
+  /// [buildSpan] and [placeholderDimensions] call it for the same token,
   /// so the measured box and the rendered box are identical by construction.
+  /// [charWidth] must be the advance of the INDEX font the token renders
+  /// with (single: 0.65x, stacked: 0.46x) — never the base grid's.
   static Size _scriptBox({
     required int glyphs,
     required double charWidth,
     required double boxHeight,
+    double widthSlack = 0.0,
   }) {
-    return Size(glyphs * charWidth, boxHeight);
+    return Size(glyphs * charWidth + widthSlack, boxHeight);
   }
 
   /// The full span tree for [base]: plain runs become [TextSpan]s with the
@@ -162,7 +199,8 @@ class ChordScriptLayout {
     final stackedStyle = stackedStyleOf(base);
     final metrics = _probeMetrics(base, textScaler);
     final boxHeight = metrics.lineHeight;
-    final charWidth = metrics.charWidth;
+    final singleCharWidth = metrics.singleScriptCharWidth;
+    final stackedCharWidth = metrics.stackedScriptCharWidth;
     // The superscript top inset, derived from the ENGINE-measured line
     // height so it scales with the text scaler exactly like the box does.
     final topInset = superscriptTopInsetFactor * boxHeight;
@@ -181,7 +219,7 @@ class ChordScriptLayout {
               child: _SingleScriptBox(
                 box: _scriptBox(
                   glyphs: content.length,
-                  charWidth: charWidth,
+                  charWidth: singleCharWidth,
                   boxHeight: boxHeight,
                 ),
                 alignment: Alignment.topLeft,
@@ -202,7 +240,7 @@ class ChordScriptLayout {
               child: _SingleScriptBox(
                 box: _scriptBox(
                   glyphs: content.length,
-                  charWidth: charWidth,
+                  charWidth: singleCharWidth,
                   boxHeight: boxHeight,
                 ),
                 alignment: Alignment.bottomLeft,
@@ -225,8 +263,9 @@ class ChordScriptLayout {
               child: SizedBox(
                 width: _scriptBox(
                   glyphs: math.max(upper.length, lower.length),
-                  charWidth: charWidth,
+                  charWidth: stackedCharWidth,
                   boxHeight: boxHeight,
+                  widthSlack: stackedWidthSlackPx,
                 ).width,
                 height: boxHeight,
                 child: Column(
@@ -273,26 +312,28 @@ class ChordScriptLayout {
   }) {
     final metrics = _probeMetrics(base, textScaler);
     final boxHeight = metrics.lineHeight;
-    final charWidth = metrics.charWidth;
+    final singleCharWidth = metrics.singleScriptCharWidth;
+    final stackedCharWidth = metrics.stackedScriptCharWidth;
     final dimensions = <PlaceholderDimensions>[];
     for (final token in _tokens) {
       final Size? box = switch (token) {
         ChordScriptText() => null,
         ChordScriptSuperscript(:final String content) => _scriptBox(
           glyphs: content.length,
-          charWidth: charWidth,
+          charWidth: singleCharWidth,
           boxHeight: boxHeight,
         ),
         ChordScriptSubscript(:final String content) => _scriptBox(
           glyphs: content.length,
-          charWidth: charWidth,
+          charWidth: singleCharWidth,
           boxHeight: boxHeight,
         ),
         ChordScriptStacked(:final String upper, :final String lower) =>
           _scriptBox(
             glyphs: math.max(upper.length, lower.length),
-            charWidth: charWidth,
+            charWidth: stackedCharWidth,
             boxHeight: boxHeight,
+            widthSlack: stackedWidthSlackPx,
           ),
       };
       if (box == null) continue;
