@@ -106,6 +106,7 @@ class ClientStatus {
     this.lastSyncError,
     this.syncQueueMessage,
     this.pendingProfileMatch,
+    this.initialSyncCompleted = false,
   });
 
   final bool discoveryActive;
@@ -145,6 +146,11 @@ class ClientStatus {
   /// when no match exists.
   final PendingProfileMatch? pendingProfileMatch;
 
+  /// `true` once the initial two-way database sync of this connection
+  /// completed: only then do song edits/deletes leave the device as
+  /// `live_song_*` messages instead of waiting for the next full sync round.
+  final bool initialSyncCompleted;
+
   bool get isConnected => state == ClientConnectionState.connected;
 
   ClientStatus copyWith({
@@ -165,6 +171,7 @@ class ClientStatus {
     String? lastSyncError,
     String? syncQueueMessage,
     PendingProfileMatch? pendingProfileMatch,
+    bool? initialSyncCompleted,
     bool clearConnection = false,
     bool clearLiveSlideIndex = false,
     bool clearProfileMatch = false,
@@ -194,6 +201,7 @@ class ClientStatus {
       pendingProfileMatch: clearProfileMatch
           ? null
           : (pendingProfileMatch ?? this.pendingProfileMatch),
+      initialSyncCompleted: initialSyncCompleted ?? this.initialSyncCompleted,
     );
   }
 }
@@ -394,6 +402,28 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
           resolutions,
           protectedProfileId: protectedProfileId,
         );
+      },
+      // A client's mid-session song edit is written straight into this
+      // device's database (one transaction, no conflict round, no sync
+      // lock); this device's active profile keeps its own notes from being
+      // overwritten by the package.
+      liveUpsertApplier:
+          ({required song, required notes, originProfileId}) async {
+            final activeProfile =
+                ref.read(activeMusicianProfileProvider).value;
+            await DatabaseSyncService(
+              ref.read(appDatabaseProvider),
+            ).applyLiveSongUpsert(
+              song,
+              notes: notes,
+              originProfileId: originProfileId,
+              protectedProfileId: activeProfile?.profileId,
+            );
+          },
+      liveDeleteApplier: (songIds) async {
+        await DatabaseSyncService(
+          ref.read(appDatabaseProvider),
+        ).applyLiveSongDelete(songIds);
       },
     );
     // The master screen can show that a sync round is in flight.
@@ -613,6 +643,45 @@ class MasterServerNotifier extends AsyncNotifier<MasterServerStatus> {
     );
   }
 
+  /// Relays a `live_song_upsert` package to every connected client and
+  /// refreshes the song's team notes there. The change is already in this
+  /// device's database (the save wrote it), so this only spreads it. No-op
+  /// when the server is not running.
+  void publishLiveSongUpsert(
+    SyncSongBundle song,
+    List<SyncNoteBundle> notes, {
+    String? originProfileId,
+  }) {
+    if (!_service.isRunning) return;
+    _service.broadcastLiveMessage(
+      NetworkMessage(
+        type: NetworkMessageType.liveSongUpsert,
+        payload: {
+          'song': song.toJson(),
+          'notes': notes.map((note) => note.toJson()).toList(),
+          'originProfileId': ?originProfileId,
+        },
+      ),
+    );
+    _service.broadcastTeamNotes(song.id);
+  }
+
+  /// Relays a `live_song_delete` to every connected client and drops the
+  /// deleted songs from the team-notes aggregation. No-op when the server is
+  /// not running.
+  void publishLiveSongDelete(List<String> songIds) {
+    if (!_service.isRunning || songIds.isEmpty) return;
+    _service.broadcastLiveMessage(
+      NetworkMessage(
+        type: NetworkMessageType.liveSongDelete,
+        payload: {'songIds': songIds},
+      ),
+    );
+    for (final songId in songIds) {
+      _service.dropTeamNotesForSong(songId);
+    }
+  }
+
   Future<void> _startBroadcast(int port) async {
     try {
       final broadcast = BonsoirBroadcast(
@@ -711,6 +780,17 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   DateTime? _lastSyncAt;
   String? _lastSyncError;
 
+  /// Connection id the master assigned to this session (carried by its
+  /// `auth_response`): a `live_song_*` relay stamped with it originates from
+  /// this very device and is ignored (echo protection).
+  String? _ownClientId;
+
+  /// `true` once the initial two-way sync after this connection's
+  /// authentication completed ([syncDatabaseNow] succeeded): only then do
+  /// song edits/deletes leave this device as `live_song_*` messages instead
+  /// of waiting for the next full sync round.
+  bool _initialSyncCompleted = false;
+
   /// Status text shown while this client waits in the master's FIFO sync
   /// queue (set from the `sync_queued` message, cleared when the round trip
   /// finishes or the connection drops).
@@ -756,6 +836,7 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       lastSyncError: _lastSyncError,
       syncQueueMessage: _syncQueueMessage,
       pendingProfileMatch: _pendingProfileMatch,
+      initialSyncCompleted: _initialSyncCompleted,
     );
   }
 
@@ -912,6 +993,11 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     _syncState = SyncState.idle;
     _lastSyncError = null;
     _pendingProfileMatch = null;
+    // A fresh (re)connect voids the previous connection's id and its
+    // completed initial sync: both are re-established after authentication
+    // and the first successful sync round of the new connection.
+    _ownClientId = null;
+    _initialSyncCompleted = false;
     final storedFollowLive = await _loadFollowLivePreference();
     _followLive = storedFollowLive ?? _followLive;
   }
@@ -1048,6 +1134,8 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     _lastContactAt = null;
     _syncState = SyncState.idle;
     _pendingProfileMatch = null;
+    _ownClientId = null;
+    _initialSyncCompleted = false;
     // The session is over: the "Notatki zespołu" card goes back to its
     // offline state.
     ref.read(teamNotesProvider.notifier).clearAll();
@@ -1096,6 +1184,39 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
           'role': role,
           'note': note,
         },
+      ),
+    );
+  }
+
+  /// Sends a `live_song_upsert` package to the master: it writes the song
+  /// straight into its database (no conflict round) and relays the package
+  /// to every other client. A no-op when not connected.
+  void sendLiveSongUpsert(
+    SyncSongBundle song,
+    List<SyncNoteBundle> notes, {
+    String? originProfileId,
+  }) {
+    _service.send(
+      NetworkMessage(
+        type: NetworkMessageType.liveSongUpsert,
+        payload: {
+          'song': song.toJson(),
+          'notes': notes.map((note) => note.toJson()).toList(),
+          'originProfileId': ?originProfileId,
+        },
+      ),
+    );
+  }
+
+  /// Sends a `live_song_delete` (the deleted [songIds]) to the master: it
+  /// removes the songs and relays the deletion to every other client. A
+  /// no-op when not connected or when nothing is selected.
+  void sendLiveSongDelete(List<String> songIds) {
+    if (songIds.isEmpty) return;
+    _service.send(
+      NetworkMessage(
+        type: NetworkMessageType.liveSongDelete,
+        payload: {'songIds': songIds},
       ),
     );
   }
@@ -1206,6 +1327,10 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       _lastSyncAt = DateTime.now();
       _lastSyncError = null;
       _syncState = SyncState.success;
+      // The session baseline is in place: song edits/deletes may now leave
+      // this device as live `live_song_*` messages instead of waiting for
+      // the next full sync round.
+      _initialSyncCompleted = true;
       // A conflict-free round is approved immediately: the master releases
       // its sync lock on the `sync_ack` and starts the next queued client.
       // Rounds with conflicts stay pending until the user resolves them on
@@ -1366,6 +1491,10 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
             liveSlideIndex: slideIndex,
           ),
         );
+      case NetworkMessageType.liveSongUpsert:
+        unawaitedGuarded(_handleLiveSongUpsert(message));
+      case NetworkMessageType.liveSongDelete:
+        unawaitedGuarded(_handleLiveSongDelete(message));
       case NetworkMessageType.syncPayload:
         unawaitedGuarded(_handleSyncPayload(message));
       case NetworkMessageType.syncQueued:
@@ -1640,6 +1769,66 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
     }
   }
 
+  /// Applies a `live_song_upsert` relayed by the master: a complete song
+  /// package (song + musician notes) another device edited mid-session. It
+  /// goes straight into the database — no conflict screen, no sync round —
+  /// while this device's own active-profile note stays protected from the
+  /// package. The Drift table-update stream behind
+  /// `songDatabaseRevisionProvider` refreshes every song/note view; a relay
+  /// stamped with this connection's id (this device's own echo) is ignored.
+  Future<void> _handleLiveSongUpsert(NetworkMessage message) async {
+    final originClientId = message.payload['originClientId'] as String?;
+    if (originClientId != null && originClientId == _ownClientId) return;
+    final rawSong = message.payload['song'];
+    if (rawSong is! Map) return;
+    try {
+      final song = SyncSongBundle.fromJson(Map<String, dynamic>.from(rawSong));
+      final rawNotes = message.payload['notes'];
+      final notes = rawNotes is List
+          ? rawNotes
+                .whereType<Map>()
+                .map(
+                  (row) =>
+                      SyncNoteBundle.fromJson(Map<String, dynamic>.from(row)),
+                )
+                .toList()
+          : const <SyncNoteBundle>[];
+      final service = DatabaseSyncService(ref.read(appDatabaseProvider));
+      final activeProfile = ref.read(activeMusicianProfileProvider).value;
+      await service.applyLiveSongUpsert(
+        song,
+        notes: notes,
+        originProfileId:
+            (message.payload['originProfileId'] as String?)?.trim(),
+        protectedProfileId: activeProfile?.profileId,
+      );
+    } catch (_) {
+      // A malformed or failing package must not surface as an error: the
+      // next full sync round reconciles the database anyway.
+    }
+  }
+
+  /// Applies a `live_song_delete` relayed by the master: removes the songs
+  /// cascade-style (and prunes the recently-opened list) in one transaction,
+  /// refreshing every songbook view through `songDatabaseRevisionProvider`.
+  /// A relay stamped with this connection's id (this device's own echo) is
+  /// ignored.
+  Future<void> _handleLiveSongDelete(NetworkMessage message) async {
+    final originClientId = message.payload['originClientId'] as String?;
+    if (originClientId != null && originClientId == _ownClientId) return;
+    final rawIds = message.payload['songIds'];
+    if (rawIds is! List) return;
+    final songIds = rawIds.whereType<String>().where((id) => id.isNotEmpty).toList();
+    if (songIds.isEmpty) return;
+    try {
+      await DatabaseSyncService(
+        ref.read(appDatabaseProvider),
+      ).applyLiveSongDelete(songIds);
+    } catch (_) {
+      // As above: the next full sync round reconciles the database.
+    }
+  }
+
   Future<void> _applyAuthResponse(
     NetworkMessage response, {
     required String host,
@@ -1662,6 +1851,10 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
       // a not-yet-connected status.
       _state = ClientConnectionState.connected;
       _hasActiveSession = true;
+      // The master stamps every `live_song_*` relay it forwards with the
+      // originating connection id; remembering this session's id lets the
+      // live-song handlers ignore an echo of this device's own edit.
+      _ownClientId = response.payload['clientId'] as String?;
       // The session is (re)established: stop the reconnect loop and start
       // keeping it alive with periodic pings.
       _stopAutoReconnect();
@@ -1764,6 +1957,11 @@ class ClientConnectionNotifier extends AsyncNotifier<ClientStatus> {
   void _handleServerDisconnect() {
     if (_manualDisconnect) return;
     _stopHeartbeat();
+    // The link is down: this connection's id and its completed initial sync
+    // are void. An auto-reconnect re-authenticates (new id) and re-syncs
+    // from scratch before live song changes flow again.
+    _ownClientId = null;
+    _initialSyncCompleted = false;
     // Idempotent: a second break event (e.g. the stream's done after a
     // forced close) must not restart an already-running reconnect loop or
     // reset its deadline.
@@ -1988,6 +2186,119 @@ class NoteUpdatePublisher extends Notifier<void> {
 
 final noteUpdatePublisherProvider = NotifierProvider<NoteUpdatePublisher, void>(
   NoteUpdatePublisher.new,
+);
+
+// ---------------------------------------------------------------------------
+// Live song publisher
+// ---------------------------------------------------------------------------
+
+/// Which network path a mid-session song change takes right now.
+enum _LiveSongChannel {
+  /// This device hosts the master: the change is already in the local
+  /// database and is relayed to every connected client.
+  master,
+
+  /// This device is a session client past its initial sync: the change is
+  /// sent to the master, which applies it and relays it to the others.
+  client,
+
+  /// Offline or before the initial sync completed: the local write stands
+  /// and the next full sync round reconciles it (no live message).
+  none,
+}
+
+/// Spreads song edits and deletions made mid-session to the rest of the
+/// band without a full `sync_request` round (the "live song" channel):
+///
+/// - device hosting the master server: builds the package from the local
+///   database, relays it to every connected client and refreshes the song's
+///   team notes;
+/// - session client (connected and [ClientStatus.initialSyncCompleted]):
+///   sends the package to the master as a `live_song_upsert` /
+///   `live_song_delete` message, which applies it and relays it to the
+///   other clients — no conflict screen anywhere;
+/// - offline or before the initial sync finished: a no-op.
+///
+/// Best effort throughout: a failing broadcast never breaks the local write
+/// it follows.
+class LiveSongPublisher extends Notifier<void> {
+  @override
+  void build() {}
+
+  /// Broadcasts the song [songId] — already saved in the local database —
+  /// as a `live_song_upsert`.
+  Future<void> broadcastLiveSongUpsert(String songId) async {
+    try {
+      final channel = _currentChannel();
+      if (channel == _LiveSongChannel.none) return;
+      final package = await DatabaseSyncService(
+        ref.read(appDatabaseProvider),
+      ).buildLiveSongPackage(songId);
+      final profile = ref.read(activeMusicianProfileProvider).value;
+      switch (channel) {
+        case _LiveSongChannel.master:
+          ref
+              .read(masterServerProvider.notifier)
+              .publishLiveSongUpsert(
+                package.song,
+                package.notes,
+                originProfileId: profile?.profileId,
+              );
+        case _LiveSongChannel.client:
+          ref
+              .read(clientConnectionProvider.notifier)
+              .sendLiveSongUpsert(
+                package.song,
+                package.notes,
+                originProfileId: profile?.profileId,
+              );
+        case _LiveSongChannel.none:
+          break;
+      }
+    } catch (_) {
+      // Best effort: the local save already succeeded.
+    }
+  }
+
+  /// Broadcasts the deletion of [songIds] — already removed from the local
+  /// database — as a `live_song_delete`.
+  Future<void> broadcastLiveSongDelete(List<String> songIds) async {
+    if (songIds.isEmpty) return;
+    try {
+      switch (_currentChannel()) {
+        case _LiveSongChannel.master:
+          ref
+              .read(masterServerProvider.notifier)
+              .publishLiveSongDelete(songIds);
+        case _LiveSongChannel.client:
+          ref
+              .read(clientConnectionProvider.notifier)
+              .sendLiveSongDelete(songIds);
+        case _LiveSongChannel.none:
+          break;
+      }
+    } catch (_) {
+      // Best effort: the local deletion already succeeded.
+    }
+  }
+
+  /// Resolves the channel once per broadcast: the master wins over the
+  /// client (a device hosting its own session spreads changes to its own
+  /// clients), and a client only publishes once its initial sync completed.
+  _LiveSongChannel _currentChannel() {
+    if (ref.read(masterServerProvider).value?.isRunning ?? false) {
+      return _LiveSongChannel.master;
+    }
+    final client = ref.read(clientConnectionProvider).value;
+    if (client != null && client.isConnected && client.initialSyncCompleted) {
+      return _LiveSongChannel.client;
+    }
+    return _LiveSongChannel.none;
+  }
+}
+
+final liveSongPublisherProvider = NotifierProvider<LiveSongPublisher, void>(
+  LiveSongPublisher.new,
 );
 
 // ---------------------------------------------------------------------------

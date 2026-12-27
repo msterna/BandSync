@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 import 'package:app_projekt/features/song_editor/data/repositories/song_editor_repository.dart';
 import 'package:app_projekt/features/song_editor/domain/use_cases/save_song_use_case.dart';
 
@@ -317,6 +318,14 @@ class SongEditorNotifier extends AsyncNotifier<SongEditorState> {
           hasUnsavedChanges: false,
           isSaving: false,
         ),
+      );
+      // The song is in the local database: spread it to the band as a live
+      // update (no full sync round) when a session is active — a no-op
+      // offline or before the initial sync completed.
+      unawaitedGuarded(
+        ref
+            .read(liveSongPublisherProvider.notifier)
+            .broadcastLiveSongUpsert(id),
       );
       return null;
     } catch (error, stack) {

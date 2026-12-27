@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 import 'package:app_projekt/features/settings/data/providers/settings_providers.dart';
 import 'package:app_projekt/features/songs/data/models/song_model.dart';
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
@@ -513,6 +514,14 @@ class _SongbookScreenState extends ConsumerState<SongbookScreen> {
     if (confirmed != true) return;
     await ref.read(songRepositoryProvider).deleteSongsByIds([song.id]);
     invalidateSongbookProviders(ref);
+    // The song is gone locally: tell the band as a live deletion (no full
+    // sync round) when a session is active — a no-op offline or before the
+    // initial sync completed.
+    unawaitedGuarded(
+      ref
+          .read(liveSongPublisherProvider.notifier)
+          .broadcastLiveSongDelete([song.id]),
+    );
   }
 
   /// Returns the first lyrics line containing [query] (case-insensitive),

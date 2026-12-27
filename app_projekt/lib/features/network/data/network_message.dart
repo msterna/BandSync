@@ -16,6 +16,23 @@ abstract final class NetworkMessageType {
   /// The slide index within the live song changed (`songId`, `slideIndex`).
   static const String liveSlideChanged = 'live_slide_changed';
 
+  /// A song was edited while the session was already active and synced.
+  /// Payload carries `song` (the `SyncSongBundle` of the song), `notes`
+  /// (the musician notes for that song), `originClientId` (the device that
+  /// edited it) and `originProfileId` (its active profile at edit time).
+  /// Sent by the editing device and relayed by the master to every other
+  /// client, which applies the package in one transaction without conflict
+  /// checking — keeping its own active-profile note when `originProfileId`
+  /// differs.
+  static const String liveSongUpsert = 'live_song_upsert';
+
+  /// Songs were deleted while the session was already active and synced.
+  /// Payload carries `songIds` (the deleted ids) and `originClientId` (the
+  /// device that deleted them). Sent by the deleting device and relayed by
+  /// the master to every other client, which deletes the songs cascade-style
+  /// and prunes the ids from its recently-opened list.
+  static const String liveSongDelete = 'live_song_delete';
+
   /// Client -> server: request a full-database sync payload.
   static const String syncRequest = 'sync_request';
 

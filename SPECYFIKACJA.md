@@ -1,8 +1,8 @@
 # Specyfikacja projektu: BandSync (Prompter Sceniczny i Synchronizator Zespołu)
 
-> Dokument odzwierciedla **aktualny stan wdrożenia** aplikacji (stan na 22.12.2026).
+> Dokument odzwierciedla **aktualny stan wdrożenia** aplikacji (stan na 27.12.2026).
 
-**Stan weryfikacji (audyt kodu):** `flutter analyze` — **0 uwag**; `flutter test` — **232/232 testów przechodzi**.
+**Stan weryfikacji (audyt kodu):** `flutter analyze` — **0 uwag**; `flutter test` — **300/300 testów przechodzi**.
 
 ## 1. Platformy i fundamenty technologiczne
 - **Platformy:** iOS, Android, macOS, Windows oraz **Web** (z jednej bazy kodu Flutter 3.x, Material 3, null-safe Dart).
@@ -211,6 +211,8 @@ Migracje (`onUpgrade`): do v2 — `addColumn(songs, songs.bpm)`, `addColumn(song
 ### Współpraca na żywo (Live)
 - Komunikaty `live_song_changed` / `live_slide_changed`: wybór piosenki lub zmiana slajdu na Masterze otwiera/przesuwa utwór na wszystkich podłączonych klientach (każde urządzenie renderuje zgodnie ze swoją rolą).
 - **Śledzenie Live z możliwość swobodnego powrotu do Śpiewnika:** globalny listener w `main.dart` routuje klienta do widoku utworu, ale dolna strefa dotyku / strzałka wstecz zawsze pozwala wrócić do `/home` — także gdy Master wymusił otwarcie utworu.
+- **Automatyczna propagacja edycji i usunięć utworów (baza danych na żywo):** zapis utworu w Edytorze (także zapis notatki muzyka) rozgłasza komunikat `live_song_upsert` z pełnym pakietem utworu (tekst, metadane, tytuły alternatywne, tagi, zestawy akordów z przypisaniami profili, notatki), a usunięcie utworu — pojedyncze („Usuń" w Śpiewniku) lub masowe (multi-select) — komunikat `live_song_delete` z listą id; Master zapisuje zmianę u siebie i przesyła ją do wszystkich pozostałych podłączonych Klientów (stemplując `originClientId` — nadawca nie reaguje na własny komunikat), a Klienci stosują zmianę **bez rundy konfliktów** — `SyncConflictDiffScreen` pozostaje wyłącznie dla wykrywania konfliktów w rundzie `sync_request`.
+- **Gwarancje kanału live:** własna notatka aktywnego profilu nigdy nie jest nadpisywana pakietem z innego profilu (rozstrzyganie newest-wins per `(songId, profileId)`); usunięcie kaskaduje jedną transakcją (tytuły alternatywne → zestawy akordów → tagi → notatki → utwór) i wycina id z listy „Ostatnio otwierane"; karta „Notatki zespołu" odświeża się po edycji i jest porzucana po usunięciu; Klient publikuje wyłącznie po zakończeniu wstępnej synchronizacji (`initialSyncCompleted`) — zmiany sprzed tego momentu dowozi zwykła runda synchronizacji; cały kanał działa best-effort (błąd wysyłki nie przerywa lokalnej operacji). Testy: `test/live_db_propagation_test.dart` (14 przypadków: jednostkowe API propagacji, integracyjne przez prawdziwe WebSocket, protokół relay Mastera na wire level, wybór kanału `LiveSongPublisher`).
 
 ### Dwukierunkowa synchronizacja bazy SQLite
 - `sync_request` / `sync_payload`: pełne snapshoty bazy (`SyncSnapshot`: utwory jako `SyncSongBundle` + **profile** + **notatki**) wymieniane dwukierunkowo — klient wysyła swój snapshot razem z `sync_request`, Master scal go i odpowiada `sync_payload`; odpowiedzi z synchronizacji innych klientów rozgłaszane do wszystkich urządzeń są scalane w tle.

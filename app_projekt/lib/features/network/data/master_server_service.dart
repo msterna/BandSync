@@ -202,6 +202,23 @@ class MasterServerService {
   )?
   resolutionApplier;
 
+  /// Applies a `live_song_upsert` received from a client directly into the
+  /// master database — one transaction, no conflict round, no sync lock —
+  /// exactly as `DatabaseSyncService.applyLiveSongUpsert` does. The
+  /// protected profile (this device's active one) is supplied by the
+  /// Riverpod layer inside the closure. Set through [configureSync].
+  Future<void> Function({
+    required SyncSongBundle song,
+    required List<SyncNoteBundle> notes,
+    String? originProfileId,
+  })?
+  liveSongUpsertApplier;
+
+  /// Applies a `live_song_delete` received from a client: removes the songs
+  /// cascade-style from the master database (`DatabaseSyncService.
+  /// applyLiveSongDelete`). Set through [configureSync].
+  Future<void> Function(List<String> songIds)? liveSongDeleteApplier;
+
   /// Looks up a musician profile in the master database that matches the
   /// client's active profile (`profileId`, `name`, `role`) by name and role
   /// (case-insensitive, trimmed) but carries a different `profileId`. Returns
@@ -228,10 +245,19 @@ class MasterServerService {
       String? protectedProfileId,
     )?
     resolutionApplier,
+    Future<void> Function({
+      required SyncSongBundle song,
+      required List<SyncNoteBundle> notes,
+      String? originProfileId,
+    })?
+    liveUpsertApplier,
+    Future<void> Function(List<String> songIds)? liveDeleteApplier,
   }) {
     snapshotBuilder = builder;
     snapshotMerger = merger;
     this.resolutionApplier = resolutionApplier;
+    liveSongUpsertApplier = liveUpsertApplier;
+    liveSongDeleteApplier = liveDeleteApplier;
   }
 
   bool get isRunning => _server != null;
@@ -391,6 +417,15 @@ class MasterServerService {
   /// arrivals catch up with what is already known).
   void broadcastTeamNotes(String songId) {
     _broadcastTeamNotes(songId);
+  }
+
+  /// Drops the team-notes aggregation of [songId] (a live deletion removed
+  /// the song) and re-broadcasts the now-empty card, so no client keeps
+  /// rendering notes of a song that no longer exists.
+  void dropTeamNotesForSong(String songId) {
+    if (_teamNotes.remove(songId) == null) return;
+    _broadcastTeamNotes(songId);
+    onTeamNotesChanged?.call(songId, const []);
   }
 
   List<ConnectedClient> get clients {
@@ -595,6 +630,10 @@ class MasterServerService {
       case NetworkMessageType.liveSongChanged:
       case NetworkMessageType.liveSlideChanged:
         _handleLiveMessage(connection, message);
+      case NetworkMessageType.liveSongUpsert:
+        unawaitedGuarded(_handleLiveSongUpsert(connection, message));
+      case NetworkMessageType.liveSongDelete:
+        unawaitedGuarded(_handleLiveSongDelete(connection, message));
       case NetworkMessageType.noteUpdate:
         _handleNoteUpdate(connection, message);
       case NetworkMessageType.syncRequest:
@@ -1078,6 +1117,10 @@ class MasterServerService {
           'reason': ?reason,
           'sessionName': _sessionName,
           'requestId': ?requestId,
+          // The connection id assigned to this client: the master stamps the
+          // `live_song_*` relays it forwards with `originClientId`, so the
+          // client can recognise (and ignore) its own echo.
+          'clientId': connection.id,
         },
       }),
     );
@@ -1185,6 +1228,101 @@ class MasterServerService {
       if (client.authorized && client.id != originId) {
         client.channel.sink.add(encoded);
       }
+    }
+  }
+
+  /// Handles `live_song_upsert` from [connection]: a mid-session song edit.
+  /// Writes the carried package straight into the master database (no
+  /// conflict round, no sync lock), relays it to every other authorized
+  /// client — stamped with the originating connection id so no client can
+  /// mistake the relay for its own edit — and refreshes the song's team
+  /// notes.
+  Future<void> _handleLiveSongUpsert(
+    _ClientConnection connection,
+    NetworkMessage message,
+  ) async {
+    if (!connection.authorized) return;
+    final rawSong = message.payload['song'];
+    if (rawSong is! Map) return;
+    final SyncSongBundle song;
+    final List<SyncNoteBundle> notes;
+    try {
+      song = SyncSongBundle.fromJson(Map<String, dynamic>.from(rawSong));
+      final rawNotes = message.payload['notes'];
+      notes = rawNotes is List
+          ? rawNotes
+                .whereType<Map>()
+                .map(
+                  (row) => SyncNoteBundle.fromJson(
+                    Map<String, dynamic>.from(row),
+                  ),
+                )
+                .toList()
+          : const <SyncNoteBundle>[];
+    } catch (_) {
+      // A malformed package is dropped: no point relaying garbage.
+      return;
+    }
+
+    final applier = liveSongUpsertApplier;
+    if (applier != null) {
+      try {
+        await applier(
+          song: song,
+          notes: notes,
+          originProfileId: (message.payload['originProfileId'] as String?)
+              ?.trim(),
+        );
+      } catch (_) {
+        // The master's own write failed (its database diverges until the
+        // next full sync round); the other clients can still apply it.
+      }
+    }
+
+    _relay(
+      NetworkMessage(
+        type: NetworkMessageType.liveSongUpsert,
+        payload: {...message.payload, 'originClientId': connection.id},
+      ),
+      originId: connection.id,
+    );
+    // Refresh every client's "Notatki zespołu" card for the song.
+    broadcastTeamNotes(song.id);
+  }
+
+  /// Handles `live_song_delete` from [connection]: removes the songs
+  /// cascade-style from the master database, relays the deletion to every
+  /// other authorized client (stamped with the originating connection id)
+  /// and drops the deleted songs from the team-notes aggregation.
+  Future<void> _handleLiveSongDelete(
+    _ClientConnection connection,
+    NetworkMessage message,
+  ) async {
+    if (!connection.authorized) return;
+    final rawIds = message.payload['songIds'];
+    if (rawIds is! List) return;
+    final songIds = rawIds.whereType<String>().where((id) => id.isNotEmpty).toList();
+    if (songIds.isEmpty) return;
+
+    final applier = liveSongDeleteApplier;
+    if (applier != null) {
+      try {
+        await applier(songIds);
+      } catch (_) {
+        // As above: the relay still helps the other clients.
+      }
+    }
+
+    _relay(
+      NetworkMessage(
+        type: NetworkMessageType.liveSongDelete,
+        payload: {...message.payload, 'originClientId': connection.id},
+      ),
+      originId: connection.id,
+    );
+
+    for (final songId in songIds) {
+      dropTeamNotesForSong(songId);
     }
   }
 }

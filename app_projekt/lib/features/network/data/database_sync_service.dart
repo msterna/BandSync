@@ -1,10 +1,12 @@
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:app_projekt/core/database/app_database.dart';
 import 'package:app_projekt/features/network/domain/entities/sync_song_bundle.dart';
+import 'package:app_projekt/features/songs/data/repositories/song_repository.dart';
 
 /// Outcome of merging one remote [SyncSnapshot] into the local database.
 class DatabaseSyncResult {
@@ -1062,6 +1064,165 @@ class DatabaseSyncService {
         }
       }
     });
+  }
+
+  // -- Live-session changes (applied without conflicts) -----------------------
+
+  /// Applies one song edit made while the session was already active and
+  /// synced (a `live_song_upsert`), inside a single transaction and without
+  /// generating conflicts: the song and its children (`songs`, `alt_titles`,
+  /// `chord_sets`, `song_tags`) are written exactly as the package carries
+  /// them, then the carried musician notes merge (newest `updatedAt` wins
+  /// per profile).
+  ///
+  /// [protectedProfileId] marks this device's active profile. When the
+  /// package comes from another profile (`originProfileId !=
+  /// protectedProfileId`), the receiving device keeps its own note of the
+  /// protected profile: another musician editing the song must never wipe
+  /// the local user's note with a stale copy from the package.
+  Future<void> applyLiveSongUpsert(
+    SyncSongBundle song, {
+    List<SyncNoteBundle> notes = const [],
+    String? originProfileId,
+    String? protectedProfileId,
+  }) async {
+    await _database.transaction(() async {
+      await _writeSongBundle(song);
+      for (final note in notes) {
+        final isOwnProtectedNote = note.profileId == protectedProfileId;
+        final fromOtherProfile = originProfileId != protectedProfileId;
+        if (isOwnProtectedNote && fromOtherProfile) continue;
+        final localNote = await (_database.select(
+          _database.musicianNotes,
+        )
+              ..where(
+                (row) =>
+                    row.songId.equals(song.id) &
+                    row.profileId.equals(note.profileId),
+              ))
+            .getSingleOrNull();
+        if (localNote != null && !note.updatedAt.isAfter(localNote.updatedAt)) {
+          continue;
+        }
+        await _database
+            .into(_database.musicianNotes)
+            .insert(
+              MusicianNotesCompanion(
+                songId: Value(song.id),
+                profileId: Value(note.profileId),
+                note: Value(note.note),
+                updatedAt: Value(note.updatedAt),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+      }
+    });
+  }
+
+  /// Applies song deletions made while the session was already active and
+  /// synced (a `live_song_delete`): the songs are removed cascade-style in a
+  /// single transaction — dependent rows first, then the songs, the same
+  /// shape `SongRepositoryImpl.deleteSongsByIds` leaves behind — and their
+  /// ids are pruned from the recently-opened list (SharedPreferences).
+  Future<void> applyLiveSongDelete(List<String> songIds) async {
+    if (songIds.isEmpty) return;
+    await _database.transaction(() async {
+      await (_database.delete(
+        _database.musicianNotes,
+      )..where((row) => row.songId.isIn(songIds))).go();
+      await (_database.delete(
+        _database.songTags,
+      )..where((row) => row.songId.isIn(songIds))).go();
+      await (_database.delete(
+        _database.chordSets,
+      )..where((row) => row.songId.isIn(songIds))).go();
+      await (_database.delete(
+        _database.altTitles,
+      )..where((row) => row.songId.isIn(songIds))).go();
+      await (_database.delete(
+        _database.songs,
+      )..where((row) => row.id.isIn(songIds))).go();
+    });
+    // Drop the deleted ids from the recently-opened list. The Drift
+    // table-update stream bumps the songbook revision automatically, so
+    // every songbook view refreshes.
+    final prefs = await SharedPreferences.getInstance();
+    final stored =
+        prefs.getStringList(recentlyOpenedSongIdsKey) ?? const <String>[];
+    final remaining = stored.where((id) => !songIds.contains(id)).toList();
+    if (remaining.length != stored.length) {
+      await prefs.setStringList(recentlyOpenedSongIdsKey, remaining);
+    }
+  }
+
+  /// Builds the live-update package of one song for a `live_song_upsert`:
+  /// the `SyncSongBundle` exactly as `buildSnapshot` would export it, plus
+  /// every musician note stored for that song. Throws a [StateError] when
+  /// the song does not exist.
+  Future<({SyncSongBundle song, List<SyncNoteBundle> notes})>
+      buildLiveSongPackage(String songId) async {
+    final songRow = await (_database.select(
+      _database.songs,
+    )..where((row) => row.id.equals(songId))).getSingle();
+    final altTitleRows = await (_database.select(
+      _database.altTitles,
+    )..where((row) => row.songId.equals(songId))).get();
+    final chordSetRows = await (_database.select(
+      _database.chordSets,
+    )..where((row) => row.songId.equals(songId))).get();
+    final tagRows = await (_database.select(
+      _database.songTags,
+    )..where((row) => row.songId.equals(songId))).get();
+    final noteRows = await (_database.select(
+      _database.musicianNotes,
+    )..where((row) => row.songId.equals(songId))).get();
+
+    return (
+      song: SyncSongBundle(
+        id: songRow.id,
+        title: songRow.title,
+        lyrics: songRow.lyrics,
+        createdAt: songRow.createdAt,
+        updatedAt: songRow.updatedAt,
+        bpm: songRow.bpm,
+        timeSignature: songRow.timeSignature ?? '4/4',
+        altTitles: altTitleRows.map((row) => row.altTitle).toList(),
+        chordSets: chordSetRows
+            .map(
+              (row) => SyncChordSet(
+                key: row.key,
+                capo: row.capo,
+                chords: row.chords,
+                isDefault: row.isDefault,
+                defaultProfileIds: SyncSongBundle.decodeDefaultProfileIds(
+                  row.defaultProfileIds,
+                ),
+                // A null visible_profile_ids marks a legacy row: ship its
+                // default assignments as the visibility so no profile
+                // association is lost.
+                visibleProfileIds: row.visibleProfileIds == null
+                    ? SyncSongBundle.decodeDefaultProfileIds(
+                        row.defaultProfileIds,
+                      )
+                    : SyncSongBundle.decodeDefaultProfileIds(
+                        row.visibleProfileIds,
+                      ),
+              ),
+            )
+            .toList(),
+        tags: tagRows.map((row) => row.tag).toList(),
+      ),
+      notes: noteRows
+          .map(
+            (row) => SyncNoteBundle(
+              songId: row.songId,
+              profileId: row.profileId,
+              note: row.note,
+              updatedAt: row.updatedAt,
+            ),
+          )
+          .toList(),
+    );
   }
 
   /// Inserts one chord set row under [songId] with the given insert mode.

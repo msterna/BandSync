@@ -286,11 +286,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
     );
     if (confirmed != true) return;
-    await ref
-        .read(songRepositoryProvider)
-        .deleteSongsByIds(songIds.toList());
+    final deletedIds = songIds.toList();
+    await ref.read(songRepositoryProvider).deleteSongsByIds(deletedIds);
     invalidateSongbookProviders(ref);
     ref.read(songbookSelectionProvider.notifier).exit();
+    // The songs are gone locally: tell the band as a live deletion (no full
+    // sync round) when a session is active — a no-op offline or before the
+    // initial sync completed.
+    unawaitedGuarded(
+      ref
+          .read(liveSongPublisherProvider.notifier)
+          .broadcastLiveSongDelete(deletedIds),
+    );
   }
 }
 

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:app_projekt/features/musician_profiles/data/models/musician_note_model.dart';
 import 'package:app_projekt/features/musician_profiles/data/repositories/musician_note_repository.dart';
+import 'package:app_projekt/features/network/presentation/providers/network_providers.dart';
 import 'package:app_projekt/features/songs/data/providers/song_providers.dart';
 
 /// The note for a `(songId, profileId)` pair — an empty string when none.
@@ -45,6 +46,16 @@ class SaveMusicianNoteNotifier extends Notifier<AsyncValue<void>> {
     state = await AsyncValue.guard(
       () => repository.saveNote(songId, profileId, note),
     );
+    if (state.hasValue) {
+      // The note is in the local database: spread the song to the band as a
+      // live update (no full sync round) when a session is active — a no-op
+      // offline or before the initial sync completed.
+      unawaitedGuarded(
+        ref
+            .read(liveSongPublisherProvider.notifier)
+            .broadcastLiveSongUpsert(songId),
+      );
+    }
   }
 }
 
