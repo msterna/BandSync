@@ -10,6 +10,11 @@
 //    on the plain single-[TextSpan] path.
 // 3. Literal rendering — lyrics (ContinuousLyricsView) keep `^` and `_`
 //    as visible characters (the script is chords-only).
+// 4. Geometry tests — the REAL rendered boxes in a fixed-size mode: the
+//    stacked `C^7+_d a` keeps both parts visible (`7+` above `d`, `a` right
+//    of the column), a single `^` run hugs the TOP edge of the line and a
+//    single `_` run the BOTTOM edge (never vertically centred, never
+//    clipped by the line's StrutStyle).
 import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart';
@@ -231,8 +236,31 @@ void main() {
   });
 
   group('ChordScriptLayout placeholder geometry', () {
-    test('stacked block placeholder is max-width wide, upper+lower tall, '
-        'baseline split at the upper part', () {
+    /// One monospace glyph advance of [base] — the same measurement the
+    /// layout uses for its `glyphs × charWidth` grid maths.
+    double charWidthOf(TextStyle base) {
+      final painter = TextPainter(
+        text: TextSpan(text: 'M', style: base),
+        textDirection: TextDirection.ltr,
+        textScaler: TextScaler.noScaling,
+      )..layout();
+      return painter.size.width;
+    }
+
+    /// The engine's rendered line height of [base] — the layout takes its
+    /// box height from `preferredLineHeight` (not the `fontSize × height`
+    /// formula, which the engine quantises), so the tests must too.
+    double lineHeightOf(TextStyle base) {
+      final painter = TextPainter(
+        text: TextSpan(text: 'M', style: base),
+        textDirection: TextDirection.ltr,
+        textScaler: TextScaler.noScaling,
+      )..layout();
+      return painter.preferredLineHeight;
+    }
+
+    test('stacked block placeholder is max-width wide and exactly one full '
+        'line tall, bottom-aligned (no baseline bookkeeping)', () {
       final base = const TextStyle(
         fontSize: 20,
         height: 1.35,
@@ -245,26 +273,41 @@ void main() {
       // One placeholder for the single stacked token.
       expect(placeholders.length, 1);
       final placeholder = placeholders.single;
-      expect(placeholder.alignment, PlaceholderAlignment.baseline);
-      expect(placeholder.baseline, TextBaseline.alphabetic);
+      // Bottom alignment at the engine's own line height: the box bottom
+      // sits on the text's bottom edge, so neither part can be clipped by
+      // the line's StrutStyle.
+      expect(placeholder.alignment, PlaceholderAlignment.bottom);
+      expect(placeholder.baselineOffset, isNull);
+      expect(placeholder.size.height, closeTo(lineHeightOf(base), 0.01),
+          reason: 'stacked box must span exactly one rendered line');
 
-      // Width and heights measured with the very same script style the
-      // render uses (0.68x base, height 1.0).
-      final scriptStyle = ChordScriptLayout.scriptStyleOf(base);
-      Size measure(String content) {
-        final painter = TextPainter(
-          text: TextSpan(text: content, style: scriptStyle),
-          textDirection: TextDirection.ltr,
-          textScaler: TextScaler.noScaling,
-        )..layout();
-        return painter.size;
+      // Width = max(upper, lower) monospace glyph counts × one glyph
+      // advance ('7+' is 2 glyphs, 'd' is 1 → 2 columns).
+      expect(placeholder.size.width,
+          closeTo(2 * charWidthOf(base), 0.01));
+    });
+
+    test('single superscript/subscript placeholders are full-line boxes', () {
+      final base = const TextStyle(
+        fontSize: 20,
+        height: 1.35,
+        letterSpacing: 0.0,
+        fontFamily: 'Menlo',
+      );
+      final layout = ChordScriptLayout('C^7+ C_d');
+      final placeholders = layout.placeholderDimensions(base);
+
+      expect(placeholders.length, 2);
+      for (final placeholder in placeholders) {
+        expect(placeholder.alignment, PlaceholderAlignment.bottom);
+        expect(placeholder.size.height, closeTo(lineHeightOf(base), 0.01),
+            reason: 'every script box spans exactly one rendered line');
       }
-
-      final upper = measure('7+');
-      final lower = measure('d');
-      expect(placeholder.size.width, upper.width > lower.width ? upper.width : lower.width);
-      expect(placeholder.size.height, upper.height + lower.height);
-      expect(placeholder.baselineOffset, upper.height);
+      // '7+' is 2 glyphs wide, 'd' is 1.
+      expect(placeholders[0].size.width,
+          closeTo(2 * charWidthOf(base), 0.01));
+      expect(placeholders[1].size.width,
+          closeTo(1 * charWidthOf(base), 0.01));
     });
 
     test('span tree has one WidgetSpan per script token', () {
@@ -365,7 +408,7 @@ void main() {
       );
       expect(baseRunText, 'Am G F E');
 
-      // The script run is drawn at 0.68x the base chord size.
+      // The script run is drawn at 0.65x the base chord size.
       final baseRich = tester.widget<RichText>(
         find
             .descendant(
@@ -382,7 +425,7 @@ void main() {
         ),
       );
       final scriptSize = scriptRich.text.style!.fontSize!;
-      expect(scriptSize, closeTo(baseSize * 0.68, 0.01));
+      expect(scriptSize, closeTo(baseSize * 0.65, 0.01));
 
       // The whole line (base runs + placeholder boxes) fits inside the
       // card's 16 px margins on the 393 px screen — AUTO measured the
@@ -458,16 +501,22 @@ void main() {
       expect(find.text('7+'), findsOneWidget);
       expect(find.text('d'), findsOneWidget);
 
-      // The upper part sits directly above the lower one (no gap: the
-      // Column is mainAxisSize.min with no spacing) and both share the
-      // same left edge — the block is one monospace-wide column.
+      // Both parts share the same left edge — the block is one
+      // monospace-wide column.
       final upperBox =
           tester.getRect(find.text('7+'));
       final lowerBox = tester.getRect(find.text('d'));
       expect(upperBox.left, closeTo(lowerBox.left, 0.01),
           reason: 'stacked parts are not left-aligned in one column');
-      expect(lowerBox.top, closeTo(upperBox.bottom, 0.01),
-          reason: 'lower part is not directly below the upper part');
+      // spaceBetween inside the full-line box: 7+ is pinned to the TOP of
+      // the line and d to the BOTTOM, so the upper part sits above the
+      // lower one with a gap between them — both parts stay inside the
+      // one-line box (2 × 0.46 = 0.92 of the line height), nothing is
+      // clipped by the line's StrutStyle.
+      expect(upperBox.top, lessThan(lowerBox.top),
+          reason: '7+ must sit above d');
+      expect(lowerBox.top, greaterThan(upperBox.bottom),
+          reason: 'spaceBetween must leave a visible gap between the parts');
 
       // The block stays inside the card margins.
       expect(upperBox.right, lessThanOrEqualTo(393 - 16 + 0.5));
@@ -554,6 +603,144 @@ void main() {
       // The script is chords-only: lyrics render the markers verbatim.
       expect(find.text('Tekst z ^ wykreślnikami'), findsOneWidget);
       expect(find.textContaining('^'), findsWidgets);
+
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Geometry tests (widget): the REAL rendered positions of the script runs
+  // in a fixed-size mode ('large' = 24 px → line box 24 × 1.35 = 32.4 px),
+  // so every assertion is exact geometry, not just "something rendered".
+  // -------------------------------------------------------------------------
+
+  group('chord-script geometry (rendered boxes)', () {
+    setUp(() {
+      // Fixed size mode: no AUTO binary search, deterministic geometry.
+      SharedPreferences.setMockInitialValues(
+        const {'song_font_size_mode': 'large'},
+      );
+    });
+
+    Future<void> pumpChords(WidgetTester tester, String chords) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: ThemeData(useMaterial3: true),
+            home: Scaffold(
+              body: LyricsText(
+                text: chords,
+                monospace: true,
+                horizontal: true,
+                parseChordScript: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    /// The chord sheet's own paragraph (the outer RichText — the script
+    /// runs' inner RichTexts are its descendants, so `.first` is the sheet).
+    Finder chordParagraph() => find
+        .descendant(
+          of: find.byType(LyricsText),
+          matching: find.byType(RichText),
+        )
+        .first;
+
+    testWidgets('C^7+_d a: both block parts render with non-zero size, 7+ '
+        'sits above d, and a is right of the 7+/d column', (tester) async {
+      await pumpChords(tester, 'C^7+_d a');
+
+      final upperFinder = find.text('7+');
+      final lowerFinder = find.text('d');
+      expect(upperFinder, findsOneWidget);
+      expect(lowerFinder, findsOneWidget);
+
+      final upperBox = tester.getRect(upperFinder);
+      final lowerBox = tester.getRect(lowerFinder);
+      expect(upperBox.isEmpty, isFalse,
+          reason: '7+ rendered with zero size (clipped block?)');
+      expect(lowerBox.isEmpty, isFalse,
+          reason: 'd rendered with zero size (clipped block?)');
+      expect(upperBox.top, lessThan(lowerBox.top),
+          reason: '7+ must sit above d in the vertical block');
+
+      // 'a' lives in the plain TextSpan run after the block. The composed
+      // text is 'C' + the WidgetSpan placeholder (ONE code unit) + ' a',
+      // so 'a' sits at offset 3.
+      final paragraph =
+          tester.renderObject<RenderParagraph>(chordParagraph());
+      final aBoxes = paragraph.getBoxesForSelection(
+        const TextSelection(baseOffset: 3, extentOffset: 4),
+      );
+      expect(aBoxes, isNotEmpty, reason: 'no box found for the "a" run');
+      final aBox = aBoxes.first.toRect();
+      final columnRight = upperBox.right > lowerBox.right
+          ? upperBox.right
+          : lowerBox.right;
+      expect(aBox.left, greaterThanOrEqualTo(columnRight - 0.5),
+          reason: 'a must sit right of the 7+/d column, got a.left='
+              '${aBox.left} vs column right edge $columnRight');
+
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('C^7+: a single superscript hugs the TOP edge of the line '
+        '(closer to the top than to the bottom)', (tester) async {
+      await pumpChords(tester, 'C^7+');
+
+      final supBox = tester.getRect(find.text('7+'));
+      final lineBox = tester.getRect(chordParagraph());
+      expect(supBox.isEmpty, isFalse);
+
+      // The run lives in a full-line box pinned topLeft: its centre is
+      // clearly closer to the line's top edge than to its bottom edge —
+      // a vertically CENTRED run (the old bug) would fail this.
+      final toTop = supBox.center.dy - lineBox.top;
+      final toBottom = lineBox.bottom - supBox.center.dy;
+      expect(toTop, lessThan(toBottom),
+          reason: '7+ must be closer to the top edge of the line than to '
+              'the bottom edge (toTop=$toTop, toBottom=$toBottom)');
+      // …and it actually touches the top: the full-line box is bottom-
+      // aligned at the engine's line height, so the run's top is the
+      // line's top (within a fraction of a pixel).
+      expect(supBox.top - lineBox.top, lessThanOrEqualTo(2.0),
+          reason: '7+ should sit flush with the top edge of the line box');
+
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('C_d: a single subscript hugs the BOTTOM edge of the line '
+        '(closer to the bottom than to the top)', (tester) async {
+      await pumpChords(tester, 'C_d');
+
+      final subBox = tester.getRect(find.text('d'));
+      final lineBox = tester.getRect(chordParagraph());
+      expect(subBox.isEmpty, isFalse);
+
+      final toTop = subBox.center.dy - lineBox.top;
+      final toBottom = lineBox.bottom - subBox.center.dy;
+      expect(toBottom, lessThan(toTop),
+          reason: 'd must be closer to the bottom edge of the line than to '
+              'the top edge (toTop=$toTop, toBottom=$toBottom)');
+      // Flush target: the BASE text's bottom edge (the 'C' glyph box, which
+      // sits on the baseline). PlaceholderAlignment.bottom pins the box's
+      // bottom to the text bottom — the paragraph rect still carries the
+      // font's descent region (~2 px) below it, so the glyph box — not the
+      // paragraph rect — is the coincidence reference.
+      final paragraph =
+          tester.renderObject<RenderParagraph>(chordParagraph());
+      final cBox = paragraph.getBoxesForSelection(
+        const TextSelection(baseOffset: 0, extentOffset: 1),
+      );
+      expect(cBox, isNotEmpty, reason: 'no box found for the "C" run');
+      final cBottom = lineBox.top + cBox.first.toRect().bottom;
+      expect((subBox.bottom - cBottom).abs(), lessThanOrEqualTo(0.5),
+          reason: 'd should sit flush with the bottom edge of the base text '
+              '(sub.bottom=${subBox.bottom}, C.bottom=$cBottom)');
 
       expect(tester.takeException(), isNull);
     });

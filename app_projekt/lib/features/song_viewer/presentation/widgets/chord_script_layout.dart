@@ -1,4 +1,5 @@
-import 'package:flutter/rendering.dart';
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'package:app_projekt/features/songs/domain/chord_script_parser.dart';
@@ -7,12 +8,34 @@ import 'package:app_projekt/features/songs/domain/chord_script_parser.dart';
 /// (superscript) / `_` (subscript) script markers, together with the exact
 /// [PlaceholderDimensions] the AUTO [TextPainter] measurement must use.
 ///
-/// Measure/render contract: [buildSpan] and [placeholderDimensions] derive
-/// every geometry value from the SAME [TextStyle] and the same
-/// [TextPainter] measurement of the very strings the rendered widgets draw
-/// — the fitted line can therefore never cross the card margins, and the
-/// stacked blocks keep the monospace columns aligned (a block is exactly
-/// `max(upper.length, lower.length)` monospace glyph widths wide).
+/// Geometry contract (per the chord-script rendering spec):
+///
+/// * EVERY script token gets a box that is exactly ONE rendered line tall
+///   (the engine's own `preferredLineHeight` of the base style, scaler-
+///   adjusted) and bottom-aligned with [PlaceholderAlignment.bottom] — the
+///   box bottom sits on the text's bottom edge, so nothing is ever clipped
+///   by the line's StrutStyle; the box may stretch the line by the font's
+///   descent (~2 px), which the `fontSize × height` formula would make
+///   worse because the engine quantises the real line height.
+/// * A SINGLE superscript (`^`) is pinned to the TOP edge of that box
+///   (`Alignment.topLeft`) and a SINGLE subscript (`_`) to the BOTTOM edge
+///   (`Alignment.bottomLeft`), both drawn at ~0.65x the base font with
+///   `height: 1.0` — the runs hug the line edges instead of floating in
+///   the vertical middle.
+/// * A STACKED block (`C^7+_d`) puts both parts inside the same one-line
+///   box: each part is drawn at 0.46x the base font with `height: 1.0`, so
+///   the two together occupy 0.92x and always fit inside the 1.0–1.35x line
+///   box. They are laid out with `MainAxisAlignment.spaceBetween` (upper on
+///   top, lower on the bottom) inside a fixed `SizedBox`.
+/// * Widths are pure monospace grid maths: `glyphs × charWidth`, where
+///   `charWidth` is ONE glyph advance measured with the very base style and
+///   scaler the text renders with. A stacked block is
+///   `max(upper.length, lower.length)` glyphs wide, so the monospace columns
+///   above the lyric text stay aligned.
+/// * Measure/render identity: [buildSpan] (render) and
+///   [placeholderDimensions] (AUTO measurement) derive every box from the
+///   SAME shared formulas — the fitted line can never cross the card
+///   margins and the boxes the painter sees are the boxes that get drawn.
 ///
 /// This layout is used exclusively for the chord section; lyrics and notes
 /// never parse the markers (they render them literally).
@@ -29,17 +52,33 @@ class ChordScriptLayout {
   /// reaches the rich path).
   ChordScriptLayout(this.text) : _tokens = ChordScriptParser.parse(text);
 
-  /// Relative size of a script run: ~0.68x of the base chord font.
-  static const double scriptScale = 0.68;
+  /// Relative size of a single superscript/subscript run: ~0.65x of the
+  /// base chord font.
+  static const double scriptScale = 0.65;
 
-  /// The style every script run is drawn with: the base chord style shrunk
-  /// to [scriptScale], same monospace family + fallback and same chord
-  /// colour, with `height: 1.0` so each part's line box (and therefore the
-  /// measured placeholder height) is exactly its font size.
-  static TextStyle scriptStyleOf(TextStyle base) {
+  /// Relative size of EACH line of a stacked block: 0.46x of the base font
+  /// with `height: 1.0`, so the two lines together occupy 0.92x — always
+  /// inside the one-line box (1.0–1.35x the base font) without overflow
+  /// and without any part being clipped by the line's StrutStyle.
+  static const double stackedScale = 0.46;
+
+  /// The style a single superscript/subscript run is drawn with: the base
+  /// chord style shrunk to [scriptScale], same monospace family + fallback
+  /// and same chord colour, with `height: 1.0` so the run's line box is
+  /// exactly its font size.
+  static TextStyle scriptStyleOf(TextStyle base) =>
+      _scaledStyleOf(base, scriptScale);
+
+  /// The style each line of a stacked block is drawn with — same as
+  /// [scriptStyleOf] but at [stackedScale], small enough for BOTH lines to
+  /// share the one-line box (2 × 0.46 = 0.92 ≤ 1.0).
+  static TextStyle stackedStyleOf(TextStyle base) =>
+      _scaledStyleOf(base, stackedScale);
+
+  static TextStyle _scaledStyleOf(TextStyle base, double scale) {
     return TextStyle(
       inherit: false,
-      fontSize: (base.fontSize ?? 0.0) * scriptScale,
+      fontSize: (base.fontSize ?? 0.0) * scale,
       height: 1.0,
       letterSpacing: 0.0,
       fontWeight: base.fontWeight ?? FontWeight.w400,
@@ -49,91 +88,141 @@ class ChordScriptLayout {
     );
   }
 
-  /// Width and height of [content] drawn at [scriptStyle] under
-  /// [textScaler] — the exact size the rendered [Text] widget (and
-  /// therefore the placeholder box) takes. [textScaler] must be the same
-  /// scaler the surrounding text renders with (AUTO: `noScaling`; manual:
-  /// the resolved MediaQuery scaler) so the box and the drawn child never
-  /// disagree under Dynamic Type.
-  static Size _measure(
-    String content,
-    TextStyle scriptStyle,
+  /// One probe of the base font: the monospace glyph advance ([charWidth])
+  /// AND the engine's own rendered line height ([lineHeight] =
+  /// `TextPainter.preferredLineHeight` of the very base style under
+  /// [textScaler]) — measured with a single [TextPainter] run.
+  ///
+  /// The line height is deliberately taken FROM THE ENGINE instead of the
+  /// `fontSize × height` formula: the engine quantises the line box (e.g.
+  /// 24 px × 1.35 lays out as 32.0, not 32.4), so a formula-sized box is a
+  /// hair TALLER than the line, grows it by a couple of pixels and never
+  /// coincides with it. `preferredLineHeight` is exactly the height the
+  /// surrounding line gets, so a bottom-aligned box of this height overlaps
+  /// the line perfectly at every font size, font and Dynamic Type scaler —
+  /// and the AUTO measurement (same painter path) sees the same number.
+  static ({double charWidth, double lineHeight}) _probeMetrics(
+    TextStyle base,
     TextScaler textScaler,
   ) {
     final painter = TextPainter(
-      text: TextSpan(text: content, style: scriptStyle),
+      text: TextSpan(text: 'M', style: base),
       textDirection: TextDirection.ltr,
       textScaler: textScaler,
     )..layout();
-    return painter.size;
+    return (
+      charWidth: painter.size.width,
+      lineHeight: painter.preferredLineHeight,
+    );
+  }
+
+  /// The placeholder box of a script token: [glyphs] monospace columns wide
+  /// and the full [boxHeight] tall. THE single source of both box dimensions
+  /// — [buildSpan] and [placeholderDimensions] call it for the same token,
+  /// so the measured box and the rendered box are identical by construction.
+  static Size _scriptBox({
+    required int glyphs,
+    required double charWidth,
+    required double boxHeight,
+  }) {
+    return Size(glyphs * charWidth, boxHeight);
   }
 
   /// The full span tree for [base]: plain runs become [TextSpan]s with the
-  /// base style, script runs become [WidgetSpan]s whose placeholder boxes
-  /// match [placeholderDimensions] one-for-one.
+  /// base style, script runs become [WidgetSpan]s whose fixed boxes match
+  /// [placeholderDimensions] one-for-one.
   ///
   /// [textScaler] must be the scaler the surrounding text renders with
   /// (AUTO: `TextScaler.noScaling`; manual: the resolved MediaQuery
   /// scaler): the child [Text]s and the placeholder geometry then agree on
   /// the drawn size under Dynamic Type too.
-  InlineSpan buildSpan(TextStyle base, {TextScaler textScaler = TextScaler.noScaling}) {
+  InlineSpan buildSpan(
+    TextStyle base, {
+    TextScaler textScaler = TextScaler.noScaling,
+  }) {
     final scriptStyle = scriptStyleOf(base);
+    final stackedStyle = stackedStyleOf(base);
+    final metrics = _probeMetrics(base, textScaler);
+    final boxHeight = metrics.lineHeight;
+    final charWidth = metrics.charWidth;
     final children = <InlineSpan>[];
     for (final token in _tokens) {
       switch (token) {
         case ChordScriptText(:final String text):
           children.add(TextSpan(text: text, style: base));
         case ChordScriptSuperscript(:final String content):
+          // Full-line bottom-aligned box; the run itself is pinned to the
+          // TOP edge so it reads as a superscript, never as centred text.
           children.add(
             WidgetSpan(
-              alignment: PlaceholderAlignment.aboveBaseline,
-              baseline: TextBaseline.alphabetic,
-              child: Text(
-                content,
+              alignment: PlaceholderAlignment.bottom,
+              child: _SingleScriptBox(
+                box: _scriptBox(
+                  glyphs: content.length,
+                  charWidth: charWidth,
+                  boxHeight: boxHeight,
+                ),
+                alignment: Alignment.topLeft,
+                content: content,
                 style: scriptStyle,
                 textScaler: textScaler,
               ),
             ),
           );
         case ChordScriptSubscript(:final String content):
+          // Full-line bottom-aligned box; the run is pinned to the BOTTOM
+          // edge so it reads as a subscript.
           children.add(
             WidgetSpan(
-              alignment: PlaceholderAlignment.belowBaseline,
-              baseline: TextBaseline.alphabetic,
-              child: Text(
-                content,
+              alignment: PlaceholderAlignment.bottom,
+              child: _SingleScriptBox(
+                box: _scriptBox(
+                  glyphs: content.length,
+                  charWidth: charWidth,
+                  boxHeight: boxHeight,
+                ),
+                alignment: Alignment.bottomLeft,
+                content: content,
                 style: scriptStyle,
                 textScaler: textScaler,
               ),
             ),
           );
         case ChordScriptStacked(:final String upper, :final String lower):
-          final upperSize = _measure(upper, scriptStyle, textScaler);
-          final lowerSize = _measure(lower, scriptStyle, textScaler);
+          // One full-line box holding BOTH parts: spaceBetween pins the
+          // upper line to the top and the lower line to the bottom; at
+          // 0.46x each they occupy 0.92x of the ≥1.0x box — no overflow,
+          // no StrutStyle clipping.
           children.add(
             WidgetSpan(
-              alignment: PlaceholderAlignment.baseline,
-              baseline: TextBaseline.alphabetic,
-              child: _StackedScriptBlock(
-                width:
-                    upperSize.width > lowerSize.width
-                        ? upperSize.width
-                        : lowerSize.width,
-                upperHeight: upperSize.height,
-                lowerHeight: lowerSize.height,
+              alignment: PlaceholderAlignment.bottom,
+              child: SizedBox(
+                width: _scriptBox(
+                  glyphs: math.max(upper.length, lower.length),
+                  charWidth: charWidth,
+                  boxHeight: boxHeight,
+                ).width,
+                height: boxHeight,
                 child: Column(
-                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  mainAxisSize: MainAxisSize.max,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       upper,
-                      style: scriptStyle,
+                      style: stackedStyle,
                       textScaler: textScaler,
+                      softWrap: false,
+                      maxLines: 1,
+                      overflow: TextOverflow.visible,
                     ),
                     Text(
                       lower,
-                      style: scriptStyle,
+                      style: stackedStyle,
                       textScaler: textScaler,
+                      softWrap: false,
+                      maxLines: 1,
+                      overflow: TextOverflow.visible,
                     ),
                   ],
                 ),
@@ -153,128 +242,91 @@ class ChordScriptLayout {
     TextStyle base, {
     TextScaler textScaler = TextScaler.noScaling,
   }) {
-    final scriptStyle = scriptStyleOf(base);
+    final metrics = _probeMetrics(base, textScaler);
+    final boxHeight = metrics.lineHeight;
+    final charWidth = metrics.charWidth;
     final dimensions = <PlaceholderDimensions>[];
     for (final token in _tokens) {
-      switch (token) {
-        case ChordScriptText():
-          break;
-        case ChordScriptSuperscript(:final String content):
-          final size = _measure(content, scriptStyle, textScaler);
-          dimensions.add(
-            PlaceholderDimensions(
-              size: size,
-              alignment: PlaceholderAlignment.aboveBaseline,
-              baseline: TextBaseline.alphabetic,
-            ),
-          );
-        case ChordScriptSubscript(:final String content):
-          final size = _measure(content, scriptStyle, textScaler);
-          dimensions.add(
-            PlaceholderDimensions(
-              size: size,
-              alignment: PlaceholderAlignment.belowBaseline,
-              baseline: TextBaseline.alphabetic,
-            ),
-          );
-        case ChordScriptStacked(:final String upper, :final String lower):
-          final upperSize = _measure(upper, scriptStyle, textScaler);
-          final lowerSize = _measure(lower, scriptStyle, textScaler);
-          dimensions.add(
-            PlaceholderDimensions(
-              size: Size(
-                upperSize.width > lowerSize.width
-                    ? upperSize.width
-                    : lowerSize.width,
-                upperSize.height + lowerSize.height,
-              ),
-              // Baseline-aligned: the split between the two parts sits
-              // exactly on the chord baseline (upper above, lower below).
-              alignment: PlaceholderAlignment.baseline,
-              baseline: TextBaseline.alphabetic,
-              baselineOffset: upperSize.height,
-            ),
-          );
-      }
+      final Size? box = switch (token) {
+        ChordScriptText() => null,
+        ChordScriptSuperscript(:final String content) => _scriptBox(
+          glyphs: content.length,
+          charWidth: charWidth,
+          boxHeight: boxHeight,
+        ),
+        ChordScriptSubscript(:final String content) => _scriptBox(
+          glyphs: content.length,
+          charWidth: charWidth,
+          boxHeight: boxHeight,
+        ),
+        ChordScriptStacked(:final String upper, :final String lower) =>
+          _scriptBox(
+            glyphs: math.max(upper.length, lower.length),
+            charWidth: charWidth,
+            boxHeight: boxHeight,
+          ),
+      };
+      if (box == null) continue;
+      // Bottom-aligned at the engine's own line height: the box coincides
+      // with the line exactly — no baseline bookkeeping, no clipping, no
+      // line growth — and the render-side SizedBox is the very same size.
+      dimensions.add(
+        PlaceholderDimensions(
+          size: box,
+          alignment: PlaceholderAlignment.bottom,
+        ),
+      );
     }
     return dimensions;
   }
 }
 
-/// Fixed-size box for a stacked superscript+subscript block: it enforces
-/// the measured placeholder size on its [Column] child and reports
-/// [upperHeight] as its alphabetic baseline, so the paragraph engine places
-/// the split between the two parts exactly on the chord baseline — the
-/// same value [ChordScriptLayout.placeholderDimensions] feeds to the
-/// measurement painter.
-class _StackedScriptBlock extends SingleChildRenderObjectWidget {
-  const _StackedScriptBlock({
-    required this.width,
-    required this.upperHeight,
-    required this.lowerHeight,
-    required super.child,
+/// Fixed full-line box for a SINGLE superscript/subscript run: the script
+/// text is pinned to the TOP (`Alignment.topLeft`, superscript) or BOTTOM
+/// (`Alignment.bottomLeft`, subscript) edge of a box that is exactly one
+/// rendered line tall, so the run hugs the line edge instead of floating
+/// in the vertical middle of the line.
+class _SingleScriptBox extends StatelessWidget {
+  const _SingleScriptBox({
+    required this.box,
+    required this.alignment,
+    required this.content,
+    required this.style,
+    required this.textScaler,
   });
 
-  final double width;
-  final double upperHeight;
-  final double lowerHeight;
+  /// The exact placeholder box (width × full-line height).
+  final Size box;
+
+  /// Where the script text sits inside the box: top-left for superscripts,
+  /// bottom-left for subscripts.
+  final Alignment alignment;
+
+  /// The captured script content (`7+`, `e`, …).
+  final String content;
+
+  /// The reduced-size script style (0.65x base, `height: 1.0`).
+  final TextStyle style;
+
+  /// The scaler the surrounding text renders with.
+  final TextScaler textScaler;
 
   @override
-  _RenderStackedScriptBlock createRenderObject(BuildContext context) {
-    return _RenderStackedScriptBlock(
-      width: width,
-      upperHeight: upperHeight,
-      lowerHeight: lowerHeight,
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: box.width,
+      height: box.height,
+      child: Align(
+        alignment: alignment,
+        child: Text(
+          content,
+          style: style,
+          textScaler: textScaler,
+          softWrap: false,
+          maxLines: 1,
+          overflow: TextOverflow.visible,
+        ),
+      ),
     );
-  }
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderStackedScriptBlock renderObject,
-  ) {
-    renderObject
-      ..width = width
-      ..upperHeight = upperHeight
-      ..lowerHeight = lowerHeight;
-  }
-}
-
-class _RenderStackedScriptBlock extends RenderBox
-    with RenderObjectWithChildMixin<RenderBox> {
-  _RenderStackedScriptBlock({
-    required this.width,
-    required this.upperHeight,
-    required this.lowerHeight,
-  });
-
-  double width;
-  double upperHeight;
-  double lowerHeight;
-
-  /// The block always takes the measured placeholder size; the [Column]
-  /// child's natural size is exactly that size (its two line boxes were
-  /// measured with the same [TextPainter] path), so nothing overflows.
-  @override
-  void performLayout() {
-    child!.layout(
-      BoxConstraints.tight(Size(width, upperHeight + lowerHeight)),
-    );
-    size = Size(width, upperHeight + lowerHeight);
-  }
-
-  @override
-  double? computeDistanceToActualBaseline(TextBaseline baseline) {
-    return baseline == TextBaseline.alphabetic
-        ? upperHeight
-        : super.computeDistanceToActualBaseline(baseline);
-  }
-
-  @override
-  double? computeDryBaseline(
-    BoxConstraints constraints,
-    TextBaseline baseline,
-  ) {
-    return baseline == TextBaseline.alphabetic ? upperHeight : null;
   }
 }
