@@ -14,6 +14,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.1.23",
+          "buildVersion": "23",
+          "date": "2026-12-27T13:58:44+00:00",
+          "localizedDescription": "- Obsługa indeksu górnego (^) oraz dolnego (_) w zapisie akordów (np. G^sus4, C^7/G, C/_d), w tym pionowego łączenia obu indeksów w jednej kolumnie (np. C^7+_d)\n- Dyskretna podpowiedź składni indeksów przy polu akordów w Edytorze",
+          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.23/BandSync.ipa",
+          "size": 10212429
+        },
+        {
           "version": "0.1.22",
           "buildVersion": "22",
           "date": "2026-12-22T13:36:49+00:00",
