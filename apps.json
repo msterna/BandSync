@@ -14,6 +14,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.1.24",
+          "buildVersion": "24",
+          "date": "2026-12-27T21:22:05+00:00",
+          "localizedDescription": "- Automatyczna propagacja zmian na żywo (edycja i usuwanie utworów oraz notatek) w aktywnej, zsynchronizowanej sesji Wi-Fi bez otwierania ekranu konfliktów\n- Doprecyzowane reguły indeksów górnych (^) i dolnych (_) w akordach (m.in. C_a, C_/a, /_a, C^7/G) oraz zwarta szerokość odstępów po indeksach",
+          "downloadURL": "https://github.com/msterna/BandSync/releases/download/v0.1.24/BandSync.ipa",
+          "size": 10216728
+        },
+        {
           "version": "0.1.23",
           "buildVersion": "23",
           "date": "2026-12-27T13:58:44+00:00",
