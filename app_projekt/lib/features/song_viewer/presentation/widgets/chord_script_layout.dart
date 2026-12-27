@@ -17,16 +17,22 @@ import 'package:app_projekt/features/songs/domain/chord_script_parser.dart';
 ///   by the line's StrutStyle; the box may stretch the line by the font's
 ///   descent (~2 px), which the `fontSize × height` formula would make
 ///   worse because the engine quantises the real line height.
-/// * A SINGLE superscript (`^`) is pinned to the TOP edge of that box
-///   (`Alignment.topLeft`) and a SINGLE subscript (`_`) to the BOTTOM edge
-///   (`Alignment.bottomLeft`), both drawn at ~0.65x the base font with
-///   `height: 1.0` — the runs hug the line edges instead of floating in
-///   the vertical middle.
+/// * A SINGLE superscript (`^`) sits at the TOP of that box, lowered by an
+///   internal top inset ([superscriptTopInsetFactor] × the line height) so
+///   it does not hang above the base letter's cap — it slightly overlaps
+///   the letter's upper half, mirroring the subscript — and a SINGLE
+///   subscript (`_`) to the BOTTOM edge (`Alignment.bottomLeft`), both
+///   drawn at ~0.65x the base font with `height: 1.0` — the runs hug the
+///   line edges instead of floating in the vertical middle. The inset only
+///   moves the run INSIDE the box: the box itself stays exactly one line
+///   tall, so the line height and the AUTO 2D scaling are untouched.
 /// * A STACKED block (`C^7+_d`) puts both parts inside the same one-line
 ///   box: each part is drawn at 0.46x the base font with `height: 1.0`, so
 ///   the two together occupy 0.92x and always fit inside the 1.0–1.35x line
-///   box. They are laid out with `MainAxisAlignment.spaceBetween` (upper on
-///   top, lower on the bottom) inside a fixed `SizedBox`.
+///   box (the top inset fits in the remaining slack). They are laid out
+///   with `MainAxisAlignment.spaceBetween` (upper on top — lowered by the
+///   same inset as a single superscript — lower on the bottom) inside a
+///   fixed `SizedBox`.
 /// * Widths are pure monospace grid maths: `glyphs × charWidth`, where
 ///   `charWidth` is ONE glyph advance measured with the very base style and
 ///   scaler the text renders with. A stacked block is
@@ -61,6 +67,18 @@ class ChordScriptLayout {
   /// inside the one-line box (1.0–1.35x the base font) without overflow
   /// and without any part being clipped by the line's StrutStyle.
   static const double stackedScale = 0.46;
+
+  /// Internal TOP inset of a superscript run, as a fraction of the measured
+  /// line height (~0.14 × lineHeight ≈ 0.19 × the base font). Pinned to the
+  /// very top edge (`Alignment.topLeft`), a superscript would hang above
+  /// the base letter's cap; this inset lowers it so the run slightly
+  /// overlaps the upper half of the base letter — vertically mirroring the
+  /// subscript, which rests on the letter's bottom edge. The inset moves
+  /// the run INSIDE the box only: the box (and [placeholderDimensions])
+  /// stays exactly one line tall, so the line height and the AUTO 2D
+  /// scaling are untouched. Derived from the ENGINE-measured line height,
+  /// so it scales with the text scaler exactly like the box does.
+  static const double superscriptTopInsetFactor = 0.14;
 
   /// The style a single superscript/subscript run is drawn with: the base
   /// chord style shrunk to [scriptScale], same monospace family + fallback
@@ -145,14 +163,18 @@ class ChordScriptLayout {
     final metrics = _probeMetrics(base, textScaler);
     final boxHeight = metrics.lineHeight;
     final charWidth = metrics.charWidth;
+    // The superscript top inset, derived from the ENGINE-measured line
+    // height so it scales with the text scaler exactly like the box does.
+    final topInset = superscriptTopInsetFactor * boxHeight;
     final children = <InlineSpan>[];
     for (final token in _tokens) {
       switch (token) {
         case ChordScriptText(:final String text):
           children.add(TextSpan(text: text, style: base));
         case ChordScriptSuperscript(:final String content):
-          // Full-line bottom-aligned box; the run itself is pinned to the
-          // TOP edge so it reads as a superscript, never as centred text.
+          // Full-line bottom-aligned box; the run itself sits at the TOP
+          // of the box, lowered by the top inset so it reads as a
+          // superscript without hanging above the base letter's cap.
           children.add(
             WidgetSpan(
               alignment: PlaceholderAlignment.bottom,
@@ -163,6 +185,7 @@ class ChordScriptLayout {
                   boxHeight: boxHeight,
                 ),
                 alignment: Alignment.topLeft,
+                topInset: topInset,
                 content: content,
                 style: scriptStyle,
                 textScaler: textScaler,
@@ -171,7 +194,8 @@ class ChordScriptLayout {
           );
         case ChordScriptSubscript(:final String content):
           // Full-line bottom-aligned box; the run is pinned to the BOTTOM
-          // edge so it reads as a subscript.
+          // edge so it reads as a subscript (no inset — the subscript
+          // already rests on the letter's bottom edge).
           children.add(
             WidgetSpan(
               alignment: PlaceholderAlignment.bottom,
@@ -182,6 +206,7 @@ class ChordScriptLayout {
                   boxHeight: boxHeight,
                 ),
                 alignment: Alignment.bottomLeft,
+                topInset: 0.0,
                 content: content,
                 style: scriptStyle,
                 textScaler: textScaler,
@@ -190,9 +215,10 @@ class ChordScriptLayout {
           );
         case ChordScriptStacked(:final String upper, :final String lower):
           // One full-line box holding BOTH parts: spaceBetween pins the
-          // upper line to the top and the lower line to the bottom; at
-          // 0.46x each they occupy 0.92x of the ≥1.0x box — no overflow,
-          // no StrutStyle clipping.
+          // upper line to the top (lowered by the same top inset as a
+          // single superscript) and the lower line to the bottom; at
+          // 0.46x each they occupy 0.92x of the ≥1.0x box plus the inset
+          // (~0.14x) — no overflow, no StrutStyle clipping.
           children.add(
             WidgetSpan(
               alignment: PlaceholderAlignment.bottom,
@@ -208,13 +234,16 @@ class ChordScriptLayout {
                   mainAxisSize: MainAxisSize.max,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      upper,
-                      style: stackedStyle,
-                      textScaler: textScaler,
-                      softWrap: false,
-                      maxLines: 1,
-                      overflow: TextOverflow.visible,
+                    Padding(
+                      padding: EdgeInsets.only(top: topInset),
+                      child: Text(
+                        upper,
+                        style: stackedStyle,
+                        textScaler: textScaler,
+                        softWrap: false,
+                        maxLines: 1,
+                        overflow: TextOverflow.visible,
+                      ),
                     ),
                     Text(
                       lower,
@@ -285,11 +314,15 @@ class ChordScriptLayout {
 /// text is pinned to the TOP (`Alignment.topLeft`, superscript) or BOTTOM
 /// (`Alignment.bottomLeft`, subscript) edge of a box that is exactly one
 /// rendered line tall, so the run hugs the line edge instead of floating
-/// in the vertical middle of the line.
+/// in the vertical middle of the line. A superscript is lowered from the
+/// top edge by [topInset] so it does not hang above the base letter's cap;
+/// the inset moves the run inside the box only — the box (and its
+/// placeholder) keeps the full line height.
 class _SingleScriptBox extends StatelessWidget {
   const _SingleScriptBox({
     required this.box,
     required this.alignment,
+    required this.topInset,
     required this.content,
     required this.style,
     required this.textScaler,
@@ -301,6 +334,10 @@ class _SingleScriptBox extends StatelessWidget {
   /// Where the script text sits inside the box: top-left for superscripts,
   /// bottom-left for subscripts.
   final Alignment alignment;
+
+  /// Internal top inset: how far the run is lowered from the TOP edge of
+  /// the box (superscripts: ~0.14 × the line height; subscripts: 0).
+  final double topInset;
 
   /// The captured script content (`7+`, `e`, …).
   final String content;
@@ -316,15 +353,18 @@ class _SingleScriptBox extends StatelessWidget {
     return SizedBox(
       width: box.width,
       height: box.height,
-      child: Align(
-        alignment: alignment,
-        child: Text(
-          content,
-          style: style,
-          textScaler: textScaler,
-          softWrap: false,
-          maxLines: 1,
-          overflow: TextOverflow.visible,
+      child: Padding(
+        padding: EdgeInsets.only(top: topInset),
+        child: Align(
+          alignment: alignment,
+          child: Text(
+            content,
+            style: style,
+            textScaler: textScaler,
+            softWrap: false,
+            maxLines: 1,
+            overflow: TextOverflow.visible,
+          ),
         ),
       ),
     );

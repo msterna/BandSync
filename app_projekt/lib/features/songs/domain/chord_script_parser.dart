@@ -14,10 +14,12 @@
 ///   superscript `sus4`, and `C^7/G` is `C` + superscript `7` + the plain
 ///   `/G`.
 /// * `_` captures the same way, but a subscript attaches to a chord: the
-///   word directly before the marker must be empty (line start or after
-///   whitespace) or chord-like — `C_e` is the base `C` plus the subscript
-///   `e`, while `CHORDS_A` or `word_e` keep the underscore literal so
-///   stored names render exactly as saved.
+///   word directly before the marker must be empty (line start, after
+///   whitespace or after a `/` chord separator) or chord-like — `C_e` is
+///   the base `C` plus the subscript `e`, `C/_d` keeps the `/` as plain
+///   text and captures the subscript `d` right after it, while `CHORDS_A`
+///   or `word_e` keep the underscore literal so stored names render
+///   exactly as saved.
 /// * When one chord carries both markers (`C^7+_d`, `C^7_3`, `_d^7`), the
 ///   two runs are merged into a single [ChordScriptStacked] token: the
 ///   `^` content is always the upper part and the `_` content the lower
@@ -128,15 +130,19 @@ class ChordScriptParser {
 
       // A subscript attaches to a chord: the `_` opens a subscript run only
       // when the word directly before it (the tail of the pending plain
-      // run) is empty — line start or after whitespace — or chord-like
-      // (`C_e`, `G_e`, `Bm_e`). A `_` glued to a longer word (`CHORDS_A`,
-      // `word_e`) is a literal underscore, so stored names render exactly
-      // as saved. The paired `^…_…` form is merged by the `^` handler below
-      // and never reaches this branch.
+      // run, after the last whitespace OR `/` chord separator) is empty —
+      // line start, after whitespace or right after a slash (`C/_d`,
+      // `C^7+ /_d`) — or chord-like (`C_e`, `G_e`, `Bm_e`, `C/G_e`). A `_`
+      // glued to a longer word (`CHORDS_A`, `word_e`) is a literal
+      // underscore, so stored names render exactly as saved. The paired
+      // `^…_…` form is merged by the `^` handler below and never reaches
+      // this branch.
       if (marker == '_') {
         final lastWord = text
             .substring(plainStart, i)
             .split(_words)
+            .last
+            .split('/')
             .last;
         if (lastWord.isNotEmpty && !_chordLike.hasMatch(lastWord)) {
           i++;

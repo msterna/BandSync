@@ -1,6 +1,7 @@
 // Chord-script tests for the `^` (superscript) / `_` (subscript) markers:
 //
 // 1. Parser unit tests — `G^sus4`, `C^7/G`, stacked `C^7+_d` / `_d^7`,
+//    markers right after a slash (`C/_d`, `C^7+ /_d`, `C/^7`),
 //    whitespace/newline preservation, lone-marker literals, `hasMarkers`,
 //    and the glued-underscore rule (a `_` inside a word, as in the
 //    `CHORDS_A` fixtures, stays literal).
@@ -12,9 +13,11 @@
 //    as visible characters (the script is chords-only).
 // 4. Geometry tests — the REAL rendered boxes in a fixed-size mode: the
 //    stacked `C^7+_d a` keeps both parts visible (`7+` above `d`, `a` right
-//    of the column), a single `^` run hugs the TOP edge of the line and a
-//    single `_` run the BOTTOM edge (never vertically centred, never
-//    clipped by the line's StrutStyle).
+//    of the column), a single `^` run sits at the TOP of the line lowered
+//    by the internal top inset (slightly overlapping the base letter's cap
+//    instead of hanging above it) and a single `_` run hugs the BOTTOM
+//    edge (never vertically centred, never clipped by the line's
+//    StrutStyle).
 import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart';
@@ -191,6 +194,39 @@ void main() {
       ]);
     });
 
+    test('subscript right after a slash: C/_d', () {
+      // The `/` chord separator stays plain text; the `_` directly behind
+      // it opens a subscript run (the word before the marker — after the
+      // last whitespace OR slash — is empty).
+      _expectTokens(ChordScriptParser.parse('C/_d'), [
+        ChordScriptText('C/'),
+        ChordScriptSubscript('d'),
+      ]);
+    });
+
+    test('superscript and subscript around a spaced slash: C^7+ /_d', () {
+      _expectTokens(ChordScriptParser.parse('C^7+ /_d'), [
+        ChordScriptText('C'),
+        ChordScriptSuperscript('7+'),
+        ChordScriptText(' /'),
+        ChordScriptSubscript('d'),
+      ]);
+    });
+
+    test('superscript right after a slash: C/^7', () {
+      _expectTokens(ChordScriptParser.parse('C/^7'), [
+        ChordScriptText('C/'),
+        ChordScriptSuperscript('7'),
+      ]);
+    });
+
+    test('subscript after a slash chord attaches to the bass note: C/G_e', () {
+      _expectTokens(ChordScriptParser.parse('C/G_e'), [
+        ChordScriptText('C/G'),
+        ChordScriptSubscript('e'),
+      ]);
+    });
+
     test('mixed superscript and subscript in one line', () {
       _expectTokens(ChordScriptParser.parse('C^7+_d G_e Am'), [
         ChordScriptText('C'),
@@ -226,6 +262,8 @@ void main() {
       expect(ChordScriptParser.hasMarkers('G_e'), isTrue);
       expect(ChordScriptParser.hasMarkers('C^7+_d'), isTrue);
       expect(ChordScriptParser.hasMarkers('Am G^sus4 Bm_e'), isTrue);
+      expect(ChordScriptParser.hasMarkers('C/_d'), isTrue);
+      expect(ChordScriptParser.hasMarkers('C^7+ /_d'), isTrue);
     });
 
     test('false for a `_` glued to a non-chord word (stored names)', () {
@@ -508,11 +546,12 @@ void main() {
       final lowerBox = tester.getRect(find.text('d'));
       expect(upperBox.left, closeTo(lowerBox.left, 0.01),
           reason: 'stacked parts are not left-aligned in one column');
-      // spaceBetween inside the full-line box: 7+ is pinned to the TOP of
-      // the line and d to the BOTTOM, so the upper part sits above the
-      // lower one with a gap between them — both parts stay inside the
-      // one-line box (2 × 0.46 = 0.92 of the line height), nothing is
-      // clipped by the line's StrutStyle.
+      // spaceBetween inside the full-line box: 7+ sits at the TOP of the
+      // line (lowered by the internal top inset) and d to the BOTTOM, so
+      // the upper part sits above the lower one with a gap between them —
+      // both parts stay inside the one-line box (2 × 0.46 = 0.92 of the
+      // line height plus the ~0.14 inset), nothing is clipped by the
+      // line's StrutStyle.
       expect(upperBox.top, lessThan(lowerBox.top),
           reason: '7+ must sit above d');
       expect(lowerBox.top, greaterThan(upperBox.bottom),
@@ -668,6 +707,18 @@ void main() {
       expect(upperBox.top, lessThan(lowerBox.top),
           reason: '7+ must sit above d in the vertical block');
 
+      // The upper part is lowered from the top edge by the same internal
+      // top inset as a single superscript — it no longer hangs flush with
+      // the line's top — while the parts still keep a visible gap.
+      final lineBox = tester.getRect(chordParagraph());
+      final upperInset = upperBox.top - lineBox.top;
+      expect(upperInset, greaterThan(2.0),
+          reason: 'stacked 7+ must be lowered by the top inset '
+              '(upperInset=$upperInset)');
+      expect(lowerBox.top, greaterThan(upperBox.bottom),
+          reason: 'spaceBetween must leave a visible gap between the '
+              'parts even with the top inset applied');
+
       // 'a' lives in the plain TextSpan run after the block. The composed
       // text is 'C' + the WidgetSpan placeholder (ONE code unit) + ' a',
       // so 'a' sits at offset 3.
@@ -688,8 +739,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('C^7+: a single superscript hugs the TOP edge of the line '
-        '(closer to the top than to the bottom)', (tester) async {
+    testWidgets('C^7+: a single superscript sits at the TOP of the line, '
+        'lowered by the inset onto the upper half of the base letter',
+        (tester) async {
       await pumpChords(tester, 'C^7+');
 
       final supBox = tester.getRect(find.text('7+'));
@@ -704,11 +756,32 @@ void main() {
       expect(toTop, lessThan(toBottom),
           reason: '7+ must be closer to the top edge of the line than to '
               'the bottom edge (toTop=$toTop, toBottom=$toBottom)');
-      // …and it actually touches the top: the full-line box is bottom-
-      // aligned at the engine's line height, so the run's top is the
-      // line's top (within a fraction of a pixel).
-      expect(supBox.top - lineBox.top, lessThanOrEqualTo(2.0),
-          reason: '7+ should sit flush with the top edge of the line box');
+      // …but NOT flush with the top edge anymore: the internal top inset
+      // (0.14 × the line height) lowers the run from the top towards the
+      // middle of the line, so it no longer hangs above the base letter's
+      // cap — while still staying a small fraction down from the top.
+      final topInset = supBox.top - lineBox.top;
+      expect(topInset, greaterThan(2.0),
+          reason: '7+ must be lowered from the top edge by the top inset '
+              '(topInset=$topInset)');
+      expect(topInset, lessThan(lineBox.height / 3),
+          reason: 'the inset must stay a small fraction of the line '
+              '(topInset=$topInset, line=${lineBox.height})');
+
+      // The lowered run now reaches into the base letter: its bottom sits
+      // below the top of the 'C' glyph box — it slightly overlaps the
+      // letter's upper half, vertically mirroring the subscript that
+      // rests on the letter's bottom edge (see the `C_d` test).
+      final paragraph =
+          tester.renderObject<RenderParagraph>(chordParagraph());
+      final cBox = paragraph.getBoxesForSelection(
+        const TextSelection(baseOffset: 0, extentOffset: 1),
+      );
+      expect(cBox, isNotEmpty, reason: 'no box found for the "C" run');
+      final cTop = lineBox.top + cBox.first.toRect().top;
+      expect(supBox.bottom, greaterThan(cTop),
+          reason: '7+ must overlap the upper half of the base letter '
+              '(sup.bottom=${supBox.bottom}, C.top=$cTop)');
 
       expect(tester.takeException(), isNull);
     });
@@ -741,6 +814,61 @@ void main() {
       expect((subBox.bottom - cBottom).abs(), lessThanOrEqualTo(0.5),
           reason: 'd should sit flush with the bottom edge of the base text '
               '(sub.bottom=${subBox.bottom}, C.bottom=$cBottom)');
+
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('C/_d: the slash stays literal text and the subscript right '
+        'behind it renders at the BOTTOM of the line', (tester) async {
+      await pumpChords(tester, 'C/_d');
+
+      // The captured subscript renders as its own run…
+      expect(find.text('d'), findsOneWidget);
+      // …and the plain runs keep the slash verbatim ('C/' + the subscript
+      // column — the `_` marker itself is consumed, never drawn).
+      final baseRunText = _collectSpanText(
+        tester.widget<RichText>(chordParagraph()).text,
+      );
+      expect(baseRunText, 'C/');
+
+      // The subscript hugs the bottom edge like every other `_` run.
+      final subBox = tester.getRect(find.text('d'));
+      final lineBox = tester.getRect(chordParagraph());
+      expect(subBox.isEmpty, isFalse);
+      final toTop = subBox.center.dy - lineBox.top;
+      final toBottom = lineBox.bottom - subBox.center.dy;
+      expect(toBottom, lessThan(toTop),
+          reason: 'd must be closer to the bottom edge of the line than to '
+              'the top edge (toTop=$toTop, toBottom=$toBottom)');
+
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('C^7+ /_d: superscript before the slash and subscript after '
+        'it both render in their halves', (tester) async {
+      await pumpChords(tester, 'C^7+ /_d');
+
+      expect(find.text('7+'), findsOneWidget);
+      expect(find.text('d'), findsOneWidget);
+      // Plain runs: 'C' + ' /' (the spaced slash separator stays text).
+      final baseRunText = _collectSpanText(
+        tester.widget<RichText>(chordParagraph()).text,
+      );
+      expect(baseRunText, 'C /');
+
+      // The superscript column sits above the subscript column…
+      final supBox = tester.getRect(find.text('7+'));
+      final subBox = tester.getRect(find.text('d'));
+      expect(supBox.top, lessThan(subBox.top),
+          reason: '7+ must sit above d when the slash splits the line');
+      // …and each keeps its own half: 7+ near the top, d near the bottom.
+      final lineBox = tester.getRect(chordParagraph());
+      expect(supBox.center.dy - lineBox.top,
+          lessThan(lineBox.bottom - supBox.center.dy),
+          reason: '7+ must stay in the top half of the line');
+      expect(lineBox.bottom - subBox.center.dy,
+          lessThan(subBox.center.dy - lineBox.top),
+          reason: 'd must stay in the bottom half of the line');
 
       expect(tester.takeException(), isNull);
     });
